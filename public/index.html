@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Lipat: three AI agents make a Grade 7 fractions worksheet, and earn trust only when another agent checks the work.">
+  <meta name="color-scheme" content="light">
   <title>Lipat — a worksheet worth trusting</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -11,35 +12,23 @@
   <a class="skip-link" href="#main">Skip to content</a>
 
   <header class="topbar">
-    <a class="brand" href="#top" aria-label="Lipat home">
-      <svg class="brand-mark" viewBox="0 0 36 36" aria-hidden="true">
-        <path d="M6 5.5h17.5L29.5 11v19.5H6z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
-        <path d="M23.5 5.5V11h6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
-        <path d="M11 17.5l6.5 6.5L25 16.5" fill="none" stroke="#b7472c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-      <span class="brand-word">lipat</span>
-    </a>
-
+    <a class="brand" href="#top" aria-label="Lipat home">LIPAT</a>
     <nav class="topnav" aria-label="Page sections">
       <a href="#team">Team</a>
-      <a href="#result">Result</a>
+      <a href="#result">Worksheet</a>
       <a href="#attacks">Attacks</a>
       <a href="#history">History</a>
     </nav>
-
     <div class="top-actions">
-      <span class="status-pill" id="live-status" aria-live="polite"><i aria-hidden="true"></i><span id="live-text">Ready</span></span>
-      <button class="btn btn-stop-all btn-small" id="btn-stop-all" type="button" data-action="stop-all">Stop all</button>
-      <button class="btn btn-quiet btn-small" id="btn-resume-all" type="button" data-action="resume-all" hidden>Resume all</button>
-      <button class="btn btn-quiet btn-small" id="btn-reset" type="button" data-action="reset">Reset</button>
+      <span class="status-text" id="live-status" aria-live="polite"><span id="live-text">Ready</span></span>
+      <button class="btn btn-stop-all" id="btn-stop-all" type="button" data-action="stop-all">Stop all</button>
+      <button class="btn btn-resume-all" id="btn-resume-all" type="button" data-action="resume-all" hidden>Resume all</button>
+      <button class="btn btn-ghost" id="btn-reset" type="button" data-action="reset">Reset</button>
     </div>
   </header>
 
   <div class="boot" id="boot" role="status" aria-live="polite">
-    <div class="boot-card">
-      <p>Opening Lipat…</p>
-      <div class="bar"><i></i></div>
-    </div>
+    <p>Opening Lipat…</p>
   </div>
 
   <div class="fatal" id="fatal" hidden role="alert">
@@ -53,87 +42,88 @@
 
     <!-- 1. Opening -->
     <section class="hero" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <p class="kicker">A three-agent maths demo</p>
-        <h1 id="hero-title">A worksheet<br><em>worth trusting.</em></h1>
-        <p class="lede">Three AI agents make a maths worksheet. They only earn trust when another agent checks the work.</p>
-        <div class="hero-actions">
-          <button class="btn btn-primary btn-large" id="btn-run" type="button" data-action="run">
-            <span class="btn-label">Run the task</span>
-            <span aria-hidden="true">→</span>
-          </button>
-          <a class="btn btn-paper btn-large" id="hero-open-sheet" href="/api/worksheet" target="_blank" rel="noopener" hidden>Open worksheet</a>
+      <div class="hero-inner">
+        <div class="hero-headline">
+          <h1 id="hero-title" class="hero-word">LIPAT</h1>
+          <img class="hero-crane" data-art="crane" alt="" aria-hidden="true">
         </div>
-        <p class="mode-line"><span class="mode-dot" aria-hidden="true"></span>Runs on fixed rules. No API key.</p>
-      </div>
-      <div class="hero-stage" aria-label="Task progress">
-        <div class="stage-shadow" aria-hidden="true"></div>
-        <article class="sheet-card">
-          <div class="sheet-top">
-            <div>
-              <p class="sheet-kicker">Grade 7 · 8 problems</p>
-              <h2>Fraction<br>Practice</h2>
+        <div class="hero-bottom">
+          <div class="hero-copy">
+            <p class="hero-tagline">A worksheet worth trusting.</p>
+            <p class="hero-sentence">Three agents write, solve and check one worksheet. Trust has to be earned.</p>
+            <div class="hero-actions">
+              <button class="btn btn-primary btn-run" id="btn-run" type="button" data-action="run">Run the task</button>
             </div>
-            <div class="sheet-count" aria-hidden="true"><span>08</span><small>problems</small></div>
+            <p class="hero-mode">Runs on fixed rules. No API key.</p>
           </div>
-          <div class="sheet-rule" aria-hidden="true"></div>
-          <div id="hero-status"></div>
-          <div class="sheet-foot">
-            <span id="hero-sheet-note">Ready when you are</span>
-            <span class="sheet-seal" id="hero-seal" aria-hidden="true">L</span>
-          </div>
-        </article>
-        <div class="stage-fraction" aria-hidden="true"><span>3</span><i></i><span>4</span></div>
+          <div class="hero-steps-wrap" id="hero-status" aria-label="Task progress"></div>
+        </div>
       </div>
     </section>
 
     <div class="page">
       <!-- 2. Team -->
-      <section class="section" id="team" aria-labelledby="team-title">
-        <header class="section-head">
-          <h2 id="team-title">Meet the team</h2>
-          <p>One writes, one solves, one checks.</p>
-        </header>
-        <div id="team-main"></div>
-        <div id="team-tech"></div>
+      <section class="section section-team" id="team" aria-labelledby="team-title">
+        <div class="section-inner">
+          <header class="section-head">
+            <h2 id="team-title">Meet the team</h2>
+            <p>One writes, one solves, one checks.</p>
+          </header>
+          <div id="team-main"></div>
+          <div id="team-tech"></div>
+        </div>
       </section>
 
-      <!-- 3. Result -->
-      <section class="section" id="result" aria-labelledby="result-title">
-        <header class="section-head">
-          <h2 id="result-title">The worksheet</h2>
-          <p>Correct answers, checked by someone who did not write them.</p>
-        </header>
-        <div id="result-main"></div>
-        <div id="result-tech"></div>
+      <!-- 3. Worksheet -->
+      <section class="section section-blue" id="result" aria-labelledby="result-title">
+        <div class="section-inner">
+          <header class="section-head">
+            <h2 id="result-title">The worksheet</h2>
+            <p>Correct answers, checked by someone who did not write them.</p>
+          </header>
+          <div id="result-main"></div>
+          <div id="result-tech"></div>
+        </div>
       </section>
 
       <!-- 4. Attacks -->
-      <section class="section" id="attacks" aria-labelledby="attacks-title">
-        <header class="section-head">
-          <h2 id="attacks-title">Try to cheat it</h2>
-          <p>Six attacks. Each one runs in a fresh copy of the network.</p>
-        </header>
-        <div id="attack-main"></div>
-        <div id="attack-tech"></div>
+      <section class="section section-black" id="attacks" aria-labelledby="attacks-title">
+        <div class="section-inner">
+          <header class="section-head">
+            <h2 id="attacks-title">Try to cheat it</h2>
+            <p>Six attacks. Each one runs in a fresh copy of the network.</p>
+          </header>
+          <div id="attack-main"></div>
+          <div id="attack-tech"></div>
+        </div>
       </section>
 
       <!-- 5. History -->
-      <section class="section" id="history" aria-labelledby="history-title">
-        <header class="section-head">
-          <h2 id="history-title">What just happened</h2>
-          <p>The latest steps, in plain words.</p>
-        </header>
-        <div id="history-main"></div>
-        <div id="history-tech"></div>
+      <section class="section section-history" id="history" aria-labelledby="history-title">
+        <div class="section-inner">
+          <header class="section-head">
+            <h2 id="history-title">What just happened</h2>
+            <p>The latest steps, in plain words.</p>
+          </header>
+          <div id="history-main"></div>
+          <div id="history-tech"></div>
+        </div>
       </section>
     </div>
 
     <footer class="footer">
-      <div class="footer-brand"><strong>lipat</strong><span>folded paper, folded trust.</span></div>
+      <div class="footer-brand"><strong>LIPAT</strong><span>folded paper, folded trust.</span></div>
       <p>Local demo · each visitor gets a fresh session · nothing is sent to a model.</p>
     </footer>
   </main>
+
+  <div class="fold-anim" id="fold-anim" hidden aria-hidden="true">
+    <div class="fold-stage">
+      <div class="fold-paper"></div>
+      <img class="fold-half" data-art="half" alt="">
+      <img class="fold-crane" data-art="crane" alt="">
+    </div>
+  </div>
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
   <script src="/app.js" defer></script>
