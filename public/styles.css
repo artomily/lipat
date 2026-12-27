@@ -391,15 +391,17 @@ a {
   letter-spacing: -0.06em;
   text-align: left;
   white-space: nowrap;
+  transform: translateX(-0.074em);
+  transform-origin: left center;
   user-select: none;
 }
 
 .hero-crane {
   position: absolute;
-  top: 56%;
-  right: 0;
+  top: 75%;
+  right: 2%;
   z-index: 2;
-  width: clamp(320px, 57vw, 840px);
+  width: clamp(300px, 43vw, 620px);
   height: auto;
   object-fit: contain;
   transform: translateY(-50%) rotate(-1deg);
@@ -536,14 +538,14 @@ a {
 }
 
 .section-head {
-  max-width: 1060px;
+  max-width: none;
   margin-bottom: 46px;
 }
 
 .section-head h2 {
   margin: 0 0 14px;
   color: inherit;
-  font-size: clamp(46px, 7.4vw, 108px);
+  font-size: clamp(46px, 6.5vw, 93px);
   line-height: 0.86;
   letter-spacing: -0.05em;
 }
@@ -750,7 +752,7 @@ a {
 .result-preview {
   overflow: hidden;
   background: var(--white);
-  border: 2px solid var(--black);
+  border: 0;
 }
 
 #sheet-frame {
@@ -798,7 +800,7 @@ a {
   width: min(100%, 760px);
   padding: clamp(28px, 5vw, 64px);
   background: var(--white);
-  border: 2px solid var(--black);
+  border: 0;
   color: var(--black);
 }
 
@@ -1431,14 +1433,16 @@ a {
 
 .toasts {
   position: fixed;
-  right: 16px;
-  bottom: 16px;
+  left: 50%;
+  bottom: 18px;
   z-index: 400;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   gap: 8px;
-  max-width: min(420px, calc(100vw - 32px));
+  width: max-content;
+  max-width: min(520px, calc(100vw - 32px));
+  transform: translateX(-50%);
   pointer-events: none;
 }
 
@@ -1543,6 +1547,12 @@ a {
 }
 
 /* --------------------------------------------------------------- responsive */
+
+@media (min-width: 900px) {
+  .section-head h2 {
+    white-space: nowrap;
+  }
+}
 
 @media (max-width: 960px) {
   .hero {
@@ -1655,9 +1665,9 @@ a {
   }
 
   .hero-crane {
-    top: 56%;
-    right: -2%;
-    width: 68vw;
+    top: 68%;
+    right: 1%;
+    width: 50vw;
     transform: translateY(-50%) rotate(-2deg);
   }
 
@@ -1812,7 +1822,6 @@ a {
   }
 
   .toasts {
-    right: 12px;
     bottom: 12px;
   }
 }

@@ -269,8 +269,8 @@
 :root { color-scheme: light; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
-body { background: #e8e8e8; color: #0E0E10; font-family: "Archivo", Arial, Helvetica, sans-serif; font-weight: 500; font-style: normal; }
-.sheet { width: 210mm; min-height: 297mm; margin: 18px auto; padding: 17mm 18mm 15mm; background: #FFFFFF; border: 1.5px solid #0E0E10; }
+body { background: #FFFFFF; color: #0E0E10; font-family: "Archivo", Arial, Helvetica, sans-serif; font-weight: 500; font-style: normal; }
+.sheet { width: 210mm; min-height: 297mm; margin: 0 auto; padding: 17mm 18mm 15mm; background: #FFFFFF; border: 0; }
 header { border-bottom: 2.5px solid #0E0E10; padding-bottom: 10px; margin-bottom: 14px; }
 .eyebrow { font-size: 10.5px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; margin: 0 0 6px; color: #0E0E10; }
 h1 { font-size: 27px; line-height: 1.06; margin: 0 0 6px; font-weight: 900; letter-spacing: -.025em; font-stretch: 110%; }
@@ -1087,11 +1087,7 @@ td.ans { width: 72px; text-align: right; font-weight: 800; white-space: nowrap; 
       render();
       const res = await api("/api/run", "POST", "{}");
       pendingRun = false;
-      if (!res.ok) {
-        toast(res.error || "Could not start the task.", "error");
-      } else {
-        toast("Task posted. Three agents are being hired and checked.", "info");
-      }
+      if (!res.ok) toast(res.error || "Could not start the task.", "error");
       await refresh(true);
       return;
     }
