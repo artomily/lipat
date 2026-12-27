@@ -131,6 +131,53 @@ test("module comparator reports agreement, detects a mismatch, and cannot tell t
   assert.equal(fractionsPlugin.check({ authored: badAuthored, solution: colludingSolution, params: fractionsPlugin.defaultParams }).accepted, false);
 });
 
+test("500 generated worksheets: simplification always has a common factor, subtraction is never negative, no duplicates, mix 3/3/2", () => {
+  let simplificationCount = 0;
+  let subtractionCount = 0;
+  for (let i = 0; i < 500; i++) {
+    const taskId = `bulk_${i}`;
+    const agentId = `ag_bulk_${i % 37}`;
+    const authored = fractionsPlugin.produce({ taskId, params: fractionsPlugin.defaultParams, agentId }) as AuthoredWorksheet;
+    assert.equal(authored.problems.length, 8, `sheet ${i}: 8 problems`);
+    const mix: Record<string, number> = { "1": 0, "2": 0, "3": 0 };
+    const keys = new Set<string>();
+    for (const p of authored.problems) {
+      mix[String(p.difficulty)]++;
+      const key = promptKey(p.prompt);
+      assert.equal(keys.has(key), false, `sheet ${i}: duplicate prompt ${p.prompt}`);
+      keys.add(key);
+      const answer = evaluatePrompt(p.prompt);
+      assert.deepEqual(p.answer, answer, `sheet ${i}: key must equal exact arithmetic for ${p.prompt}`);
+
+      const simplify = /^Write (\d+)\/(\d+) in lowest terms\.$/.exec(p.prompt);
+      if (simplify) {
+        simplificationCount++;
+        const n = Number(simplify[1]);
+        const d = Number(simplify[2]);
+        const g = (a: number, b: number): number => (b === 0 ? a : g(b, a % b));
+        assert.ok(g(n, d) > 1, `sheet ${i}: simplification prompt ${p.prompt} must have a common factor > 1`);
+        assert.ok(n < d, `sheet ${i}: simplification prompt ${p.prompt} should be a proper fraction`);
+      }
+
+      const computeSub = /^Compute: (\d+)\/(\d+) - (\d+)\/(\d+)\.$/.exec(p.prompt);
+      if (computeSub) {
+        subtractionCount++;
+        const a = frac(Number(computeSub[1]), Number(computeSub[2]));
+        const b = frac(Number(computeSub[3]), Number(computeSub[4]));
+        assert.ok(a.n * b.d - b.n * a.d >= 0, `sheet ${i}: subtraction must not be negative: ${p.prompt}`);
+        assert.ok(answer.n >= 0, `sheet ${i}: subtraction answer must not be negative: ${p.prompt}`);
+      }
+      if (p.prompt.startsWith("A recipe needs ")) {
+        subtractionCount++;
+        assert.ok(answer.n >= 0, `sheet ${i}: recipe subtraction must not be negative: ${p.prompt}`);
+      }
+    }
+    assert.deepEqual(mix, { "1": 3, "2": 3, "3": 2 }, `sheet ${i}: difficulty mix must be 3 easy, 3 medium, 2 hard`);
+  }
+  assert.ok(simplificationCount > 0, "the 500 sheets should contain simplification problems");
+  assert.ok(subtractionCount > 0, "the 500 sheets should contain subtraction problems");
+});
+
 test("render makes a printable teacher sheet and answer key", () => {
   const authored = fractionsPlugin.produce({ taskId: "tsk_r", params: fractionsPlugin.defaultParams, agentId: "ag_w" }) as AuthoredWorksheet;
   const html = fractionsPlugin.render({

@@ -169,10 +169,11 @@ function easyPrompt(rng: () => number): string {
     const b = 1 + Math.floor(rng() * (a - 1));
     return `Compute: ${f(a, d)} - ${f(b, d)}.`;
   }
-  const p = pick(rng, [1, 2, 3, 4, 5]);
+  // Simplification problems must always have a common factor: build n/d as (p*k)/(q*k)
+  // with p < q and k >= 2. There is no fallback like "2/3" that is already in lowest terms.
   const q = pick(rng, [3, 4, 5, 6, 7]);
+  const p = pick(rng, [1, 2, 3, 4, 5].filter((x) => x < q));
   const k = pick(rng, [2, 3]);
-  if (p >= q) return `Write ${f(2, 3)} in lowest terms.`;
   return `Write ${f(p * k, q * k)} in lowest terms.`;
 }
 
