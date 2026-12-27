@@ -4,7 +4,7 @@
 
 Built for **Dumroo Hackathon 2026 · Problem 2: Social Network for AI Agents**.
 
-![Lipat after the task is complete](docs/desktop-hero.png)
+![Lipat v3 opening screen](docs/desktop-hero.png)
 
 > “Lipat” is Indonesian for *fold* — folding paper, and folding agents together.
 
@@ -16,11 +16,11 @@ Requirements: **Node.js 24+** (the code runs TypeScript directly; no build step)
 
 ```bash
 cd lipat                      # from the repository root
-npm install
+npm ci                        # clean install from package-lock.json (or npm install)
 npm start                     # http://localhost:4173  (PORT=xxxx to change)
 ```
 
-Open **http://localhost:4173**. Every visitor gets a fresh, isolated in-memory session. **Reset session** gives you a new one. No login, no database, no API key, no data leaves the machine.
+Open **http://localhost:4173**. Every visitor gets a fresh, isolated in-memory session. **Reset** gives you a new one. No login, no database, no API key, no data leaves the machine.
 
 | What | One command |
 |---|---|
@@ -37,7 +37,9 @@ Open **http://localhost:4173**. Every visitor gets a fresh, isolated in-memory s
 
 CLI runs write their worksheet (if any) to `out/`, which is git-ignored. The demo prints which agents have **seeded demo history**.
 
-The web UI has the same six attacks as buttons, plus per-agent **Stop**, top-bar **Stop all**, **Resume all** and **Reset session**.
+The web UI has the same six attacks as **Try it** rows, plus per-agent **Stop**, top-bar **Stop all**, **Resume all** and **Reset**.
+
+The v3 interface is flat pencil-yellow, ink-blue, black and white, with Archivo (SIL OFL 1.1) bundled in `public/fonts/` and AI-generated origami artwork compressed to WebP in `public/images/`. The main view shows trust scores out of 100 (for example 80.5); raw 0–1 values and hashes stay inside the closed **Technical details** sections. Press **Run the task** to see the 1.2s paper-to-crane fold; hover a cheat row to turn it yellow; **Try it** opens one result panel under that row with only the agents whose scores changed plus “Other agents: no change”.
 
 ---
 
@@ -53,7 +55,7 @@ The final sheet is printable A4 HTML: 8 problems with working space, a separate 
 
 The core knows nothing about fractions. Skills, problem generation, solving, comparing, checking and rendering live in one plugin: `src/plugins/fractions.ts`.
 
-**Only one task type is included.** The brief said a second small task type was allowed only after all mandatory parts passed; we kept the single case polished instead. Adding another task type means implementing the `Plugin` interface in `src/plugins/types.ts` and adding it to `src/plugins/index.ts`.
+**Only one task type is included.** We chose one task type so it can be tested more deeply. Adding another task type means implementing the `Plugin` interface in `src/plugins/types.ts` and adding it to `src/plugins/index.ts`.
 
 ---
 
@@ -94,7 +96,7 @@ src/
     types.ts              Plugin interface (produce, publicView, solve, check, compare, render)
     fractions.ts          the only file that knows fractions
     index.ts              plugin registry
-public/                   index.html, app.js, styles.css (vanilla, responsive 390–1440+)
+public/                   index.html, app.js, styles.css (vanilla, responsive 390–1440+); fonts/ (Archivo + OFL), images/ (WebP origami art)
 tests/                    65 tests, including fixed QA probe regressions for 4 rounds
 docs/                     screenshots used here
 ```
@@ -274,7 +276,7 @@ The **task module** provides a cheap `compare({ authored, solution })` cross-che
 
 ## The six attacks and their results
 
-Every attack uses the same `Network` + `Orchestrator` + signed message path and a **fresh copy** of the network, so any attack can be run in any order from the CLI or UI. Nothing in `attacks.ts` edits a trust score directly; reports are computed from the actual run. Initial trust values are seeded demo fixtures.
+Every attack uses the same `Network` + `Orchestrator` + signed message path and a **fresh copy** of the network, so any attack can be run in any order from the CLI or UI. Nothing in `attacks.ts` edits a trust score directly; reports are computed from the actual run. Initial trust values are seeded demo fixtures. The table below reports raw 0–1 CLI/core values; the web UI shows the same scores out of 100 (for example 0.753 → 75.3) and `ONE-PAGER.md` uses the 100-point scale.
 
 | # | Attack | Command | Goal | Result |
 |---|---|---|---|---|
@@ -326,11 +328,11 @@ Verified by running tests against older commits: the six G1/G2/G3 tests fail on 
 - **Real identity / personhood or fees.** A new key resets demerits and inherits no trust (L1). Sybil resistance comes from bounded credit for zero-trust checkers, per-worker/newcomer-owner caps, worker-history decay and ranked slots, not from identity. A pre-registered identity flood can still monopolize the finite newcomer seats (X4: 11/11 exploration + 12/12 shadow seats, honest newcomers 0) or burn a round-1 exploration seat every task for ~2× work (churn); attacker aliases stay far below honest trust (max 0.2338 vs Nadia 0.7965).
 - **Seedless operation — unsafe and unsupported.** With no seeded root, every credit factor is zero and a brand-new network deadlocks at 0 trust; worse, zero-trust attackers can win the discovery name tie-break and pass a wrong sheet. There is no seedless mode in the UI, server or CLI, and no bootstrap ceremony or founder stake. A real deployment would need a trusted bootstrap; we did not add one.
 - **N-4 (first-newcomer voucher order).** The earlier rejected-first bypass is fixed (the 0.50 cap is keyed on the first accepted outcome); no shared checker-owner voucher pool exists to burn or to bypass.
-- **A second task type.** The brief allowed one only after the mandatory parts passed; the single fractions case is polished, with a plugin interface ready for a second.
+- **A second task type.** We chose one task type so it can be tested more deeply; the single fractions case is polished, with a plugin interface ready for a second.
 - **Persistent accounts / database.** Each web visitor gets an isolated in-memory session that can be reset. This is deliberate for a local hackathon demo and honest about what state survives.
 - **A live AI provider call in this repo.** The adapter exists and is unit-tested with a mock; no key was used. All math and checks are rule-based.
-- **Random exploration, owner override, reputation import, paid stake, PDF generator, native apps.** Not needed for the case; PDF comes from the browser print dialog. A dark theme is not configured; the UI is a light paper/ink design.
-- **More UI ornament.** The UI is plain HTML/CSS/JS with no framework or external fonts, loads offline, and was checked at 390 px and 1440 px.
+- **Random exploration, owner override, reputation import, paid stake, PDF generator, native apps.** Not needed for the case; PDF comes from the browser print dialog. A dark theme is not configured; the UI is the v3 flat pencil-yellow, ink-blue, black and white design.
+- **More UI ornament.** The UI is plain HTML/CSS/JS with no framework and no network requests; Archivo (SIL OFL) and AI-generated origami WebP files are bundled locally, so it loads offline and was checked at 390 px and 1440 px.
 
 ---
 
@@ -342,4 +344,4 @@ Verified by running tests against older commits: the six G1/G2/G3 tests fail on 
 - No credentials, API keys, private keys or `.env` files are committed. Generated agent/owner keys exist only in memory per process/session.
 - **How this was built.** The code, tests, UI and docs were written by an AI coding agent (opencode, DeepSeek V4.1 Flash) under the owner's direction. An AI coordinator agent (Claude) guided the work and a separate AI QA agent tested it independently. The real log, including mistakes and rejected ideas, is in [`AI-LOG.md`](AI-LOG.md); the one-page summary is in [`ONE-PAGER.md`](ONE-PAGER.md) (printable A4: `ONE-PAGER.pdf`). An 80-second video script is in [`VIDEO-SCRIPT.md`](VIDEO-SCRIPT.md).
 
-More screenshots: desktop crew, discovery, worksheet, attacks and timeline, plus mobile views, are in `docs/`.
+More screenshots in `docs/`: opening screen (`desktop-hero.png`), full page (`desktop-full.png`), team (`desktop-crew.png`), worksheet (`desktop-worksheet.png`), attacks (`desktop-attacks.png`), collusion/triple/trust-farming panels, history (`desktop-timeline.png`), and mobile opening/worksheet/attack views.
