@@ -297,6 +297,43 @@ export const fractionsPlugin: Plugin = {
     return validateFractionParams(params);
   },
 
+  validateAuthored(authored) {
+    const errors: string[] = [];
+    if (!authored || typeof authored !== "object" || Array.isArray(authored)) return ["authored worksheet must be an object"];
+    const a = authored as Partial<AuthoredWorksheet>;
+    if (typeof a.title !== "string" || !a.title.trim()) errors.push("title is missing");
+    if (typeof a.instructions !== "string" || !a.instructions.trim()) errors.push("instructions are missing");
+    if (a.grade !== 7) errors.push("grade must be 7");
+    if (!Array.isArray(a.problems)) {
+      errors.push("problems must be an array");
+      return errors;
+    }
+    const ids = new Set<string>();
+    a.problems.forEach((raw, index) => {
+      const p = raw as Partial<FractionProblem> | null;
+      const where = p && typeof p.id === "string" && p.id ? `problem ${p.id}` : `problem #${index + 1}`;
+      if (!p || typeof p !== "object" || Array.isArray(p)) {
+        errors.push(`${where} must be an object`);
+        return;
+      }
+      if (typeof p.id !== "string" || !p.id.trim()) errors.push(`${where} is missing an id`);
+      else if (ids.has(p.id)) errors.push(`duplicate problem id ${p.id}`);
+      else ids.add(p.id);
+      if (typeof p.prompt !== "string" || !p.prompt.trim()) {
+        errors.push(`${where}: prompt is missing`);
+      } else {
+        try {
+          evaluatePrompt(p.prompt);
+        } catch {
+          errors.push(`${where}: unsupported prompt for this skill`);
+        }
+      }
+      if (p.difficulty !== 1 && p.difficulty !== 2 && p.difficulty !== 3) errors.push(`${where}: difficulty must be 1, 2 or 3`);
+      if (!parserFrac(p.answer)) errors.push(`${where}: answer key is not a valid fraction`);
+    });
+    return errors;
+  },
+
   produce({ taskId, params, agentId }) {
     const seed = hashSeed(`${taskId}|${agentId}|${JSON.stringify(params)}`);
     const authored: AuthoredWorksheet = {

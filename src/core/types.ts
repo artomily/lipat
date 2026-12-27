@@ -59,6 +59,8 @@ export interface AgentRecord extends AgentProfile {
   stoppedSeq?: number;
   /** Failed trainee co-checks. An agent with any failure is barred from trainee selection. */
   traineeFailures?: number;
+  /** Number of demo-fixture seed outcomes. Agents with zero are unseeded "rookies" for newcomer slots. */
+  seededOutcomes?: number;
   busyTaskId: string | null;
   behavior?: AgentBehavior;
   attackRole?: string;
@@ -131,6 +133,8 @@ export interface DiscoveryRecord {
   selected: string | null;
   selectedName: string | null;
   reason: string;
+  /** True when this pick came from the newcomer exploration slot rather than the top-trust rule. */
+  exploration?: boolean;
   candidates: DiscoveryCandidate[];
 }
 

@@ -3,8 +3,14 @@
 import { getPlugin } from "../plugins/index.ts";
 import { createOffer, hasSkill } from "./contracts.ts";
 import { PolicyError, StopError } from "./errors.ts";
+import { TRAINEE_OWNER_CREDIT_CAP } from "./reviews.ts";
 import type { Network } from "./network.ts";
 import type { AgentRecord, DiscoveryCandidate, DiscoveryRecord, OfferRecord, Role, TaskRecord } from "./types.ts";
+
+/** A rookie (unseeded, with fewer than this many task outcomes) can use a newcomer exploration slot. */
+export const ROOKIE_TRIAL_LIMIT = 6;
+/** Every 2nd normal hire for a role (indices 1, 3, 5, …) is reserved for a rookie when one is eligible. */
+export const ROOKIE_SLOT_EVERY = 2;
 
 export interface DiscoverInput {
   taskId: string;
@@ -16,6 +22,10 @@ export interface DiscoverInput {
   excludeOwners?: string[];
   /** Trainee co-checks only consider agents at or below this trust score (0 = zero-trust newcomers). */
   maxTrust?: number;
+  /** Set by assignRole for every second normal hire: prefer an eligible rookie if there is one. */
+  exploreSlot?: boolean;
+  /** Fair trainee ordering: the candidate chosen by findTraineeChecker is pinned here. */
+  preferAgentId?: string;
 }
 
 export interface AssignRoleInput {
@@ -26,6 +36,7 @@ export interface AssignRoleInput {
   exclude?: string[];
   excludeOwners?: string[];
   maxTrust?: number;
+  preferAgentId?: string;
 }
 
 export function discover(net: Network, input: DiscoverInput): DiscoveryRecord {
@@ -41,6 +52,7 @@ export function discover(net: Network, input: DiscoverInput): DiscoveryRecord {
   for (const agent of net.agents.values()) {
     const trust = net.skillTrust(agent.id, req.skill);
     const sk = hasSkill(agent, req.skill, req.minLevel);
+    const ownerTraineeCredit = net.traineeCreditByOwner.get(agent.ownerId) ?? 0;
     const reasons: string[] = [];
     if (exclude.has(agent.id)) reasons.push("excluded for this role (independence or earlier failed work)");
     else if (excludeOwners.has(agent.ownerId)) reasons.push("excluded: shares an owner with an agent already ruled out for this role");
@@ -51,6 +63,7 @@ export function discover(net: Network, input: DiscoverInput): DiscoveryRecord {
     if (!agent.permissions.includes(req.permission)) reasons.push(`missing permission ${req.permission}`);
     if (input.maxTrust !== undefined && trust.score > input.maxTrust + 1e-12) reasons.push(`already has trust ${(trust.score * 100).toFixed(1)}%; this search is only for zero-trust trainees`);
     if (input.maxTrust !== undefined && (agent.traineeFailures ?? 0) > 0) reasons.push("barred from trainee co-checks after a failed co-check");
+    if (input.maxTrust !== undefined && ownerTraineeCredit >= TRAINEE_OWNER_CREDIT_CAP - 1e-12) reasons.push("trainee owner credit quota already used");
     const eligible = reasons.length === 0;
     candidates.push({
       agentId: agent.id,
@@ -66,24 +79,73 @@ export function discover(net: Network, input: DiscoverInput): DiscoveryRecord {
   const eligible = candidates
     .filter((c) => c.eligible)
     .sort((a, b) => b.score - a.score || (b.skillLevel ?? 0) - (a.skillLevel ?? 0) || a.name.localeCompare(b.name));
-  const winner = eligible[0] ?? null;
+  const taskOutcomes = (agentId: string) => net.workerOutcomeCounts.get(agentId) ?? 0;
+  const isRookie = (agentId: string) => {
+    const agent = net.agents.get(agentId);
+    return !!agent && (agent.seededOutcomes ?? 0) === 0 && taskOutcomes(agentId) < ROOKIE_TRIAL_LIMIT;
+  };
+
+  let winner: DiscoveryCandidate | null = eligible[0] ?? null;
+  let exploration = false;
+  if (input.exploreSlot && eligible.length > 0) {
+    // Newcomer exploration slot: only unseeded agents with fewer than ROOKIE_TRIAL_LIMIT task outcomes.
+    // For the checker role, only rookies that already have positive trust (e.g. a trainee graduate);
+    // zero-trust checkers are handled through the trainee co-check path instead.
+    const rookies = eligible.filter((c) => isRookie(c.agentId) && (input.role !== "checker" || c.score > 1e-12));
+    if (rookies.length > 0) {
+      rookies.sort(
+        (a, b) =>
+          taskOutcomes(a.agentId) - taskOutcomes(b.agentId) ||
+          b.score - a.score ||
+          (b.skillLevel ?? 0) - (a.skillLevel ?? 0) ||
+          a.name.localeCompare(b.name),
+      );
+      winner = rookies[0];
+      exploration = true;
+    }
+  }
+  if (input.preferAgentId) {
+    const preferred = eligible.find((c) => c.agentId === input.preferAgentId);
+    if (preferred) {
+      winner = preferred;
+      exploration = false;
+    }
+  }
+
   let reason: string;
   if (winner) {
     winner.selected = true;
-    const losers = eligible.slice(1);
+    const losers = eligible.filter((c) => c.agentId !== winner!.agentId);
     winner.reasons = [
       `highest trust in ${req.skill} among eligible agents: ${(winner.score * 100).toFixed(1)}%`,
       `has skill ${req.skill} at level ${winner.skillLevel} (needs ${req.minLevel})`,
       `has permission ${req.permission}`,
       "is available and not stopped",
     ];
-    for (const loser of losers) {
-      loser.reasons = ["eligible, but lower trust", `trust ${(loser.score * 100).toFixed(1)}% vs selected ${(winner.score * 100).toFixed(1)}%`];
+    if (exploration) {
+      const n = taskOutcomes(winner.agentId);
+      winner.reasons[0] = `chosen by the newcomer exploration slot (${n} prior task outcome${n === 1 ? "" : "s"}, under ${ROOKIE_TRIAL_LIMIT})`;
+      for (const loser of losers) {
+        loser.reasons = ["eligible; skipped for this newcomer exploration slot", `trust ${(loser.score * 100).toFixed(1)}%`];
+      }
+      reason =
+        `Newcomer exploration slot: selected ${winner.name} for ${input.role} (trust ${(winner.score * 100).toFixed(1)}%, ${n} prior task outcome${n === 1 ? "" : "s"}). ` +
+        (losers.length ? `Higher-trust candidates skipped this turn: ${losers.map((l) => `${l.name} (${(l.score * 100).toFixed(1)}%)`).join(", ")}.` : "No other agent was eligible.");
+    } else {
+      for (const loser of losers) {
+        loser.reasons = ["eligible, but lower trust", `trust ${(loser.score * 100).toFixed(1)}% vs selected ${(winner.score * 100).toFixed(1)}%`];
+      }
+      if (input.maxTrust !== undefined) {
+        winner.reasons[0] = "selected by fair trainee-slot order (owner without trainee credit first, fewest trials, oldest registration)";
+      }
+      const loserText = losers.length
+        ? ` Beat ${losers.map((l) => `${l.name} (${(l.score * 100).toFixed(1)}%)`).join(", ")}.`
+        : " No other agent was eligible.";
+      reason =
+        input.maxTrust !== undefined
+          ? `Trainee co-check slot: selected ${winner.name} for checker (trust ${(winner.score * 100).toFixed(1)}%).`
+          : `Selected ${winner.name} for ${input.role}: trust ${(winner.score * 100).toFixed(1)}% in ${req.skill}, level ${winner.skillLevel}, permission ${req.permission} present, available.${loserText}`;
     }
-    const loserText = losers.length
-      ? ` Beat ${losers.map((l) => `${l.name} (${(l.score * 100).toFixed(1)}%)`).join(", ")}.`
-      : " No other agent was eligible.";
-    reason = `Selected ${winner.name} for ${input.role}: trust ${(winner.score * 100).toFixed(1)}% in ${req.skill}, level ${winner.skillLevel}, permission ${req.permission} present, available.${loserText}`;
   } else {
     reason = `No eligible ${input.role}: every candidate was excluded, stopped, busy, below level, or missing ${req.permission}.`;
   }
@@ -102,6 +164,7 @@ export function discover(net: Network, input: DiscoverInput): DiscoveryRecord {
     selected: winner?.agentId ?? null,
     selectedName: winner?.name ?? null,
     reason,
+    exploration: exploration || undefined,
     candidates,
   };
   task.discoveries.push(record);
@@ -164,6 +227,15 @@ export function assignRole(net: Network, input: AssignRoleInput): { discovery: D
     }
   }
 
+  // Every 2nd normal hire per role (indices 1, 3, 5, …) is reserved for a rookie
+  // when an eligible unseeded newcomer exists. Trainee searches (maxTrust set) do not count.
+  const hireIndex = net.roleHireCounts.get(input.role) ?? 0;
+  let exploreSlot = false;
+  if (input.maxTrust === undefined) {
+    net.roleHireCounts.set(input.role, hireIndex + 1);
+    exploreSlot = hireIndex % ROOKIE_SLOT_EVERY === ROOKIE_SLOT_EVERY - 1;
+  }
+
   const discovery = discover(net, {
     taskId: task.id,
     round: input.round,
@@ -172,6 +244,8 @@ export function assignRole(net: Network, input: AssignRoleInput): { discovery: D
     exclude: [...exclude],
     excludeOwners: [...excludeOwners],
     maxTrust: input.maxTrust,
+    exploreSlot,
+    preferAgentId: input.preferAgentId,
   });
   const stoppedOnly = (c: DiscoveryCandidate) => c.reasons.length === 1 && c.reasons[0] === "stopped by human";
   const startSeq = task.startSeq ?? Number.MAX_SAFE_INTEGER;
@@ -205,6 +279,7 @@ export function findTraineeChecker(net: Network, task: TaskRecord, round: number
   const req = plugin.roles.checker;
   const ex = new Set(exclude);
   const exOwners = new Set(excludeOwners);
+  const registrationIndex = new Map([...net.agents.values()].map((a, i) => [a.id, i] as const));
   const candidates = [...net.agents.values()].filter((agent) => {
     if (ex.has(agent.id) || exOwners.has(agent.ownerId)) return false;
     if (agent.stopped) return false;
@@ -212,9 +287,24 @@ export function findTraineeChecker(net: Network, task: TaskRecord, round: number
     if (agent.busyTaskId && agent.busyTaskId !== task.id) return false;
     if (!hasSkill(agent, req.skill, req.minLevel).ok) return false;
     if (!agent.permissions.includes(req.permission)) return false;
+    if ((net.traineeCreditByOwner.get(agent.ownerId) ?? 0) >= TRAINEE_OWNER_CREDIT_CAP - 1e-12) return false;
     return net.skillTrust(agent.id, req.skill).score <= 1e-12;
   });
-  candidates.sort((a, b) => (hasSkill(b, req.skill, req.minLevel).level ?? 0) - (hasSkill(a, req.skill, req.minLevel).level ?? 0) || a.name.localeCompare(b.name));
+  // Fair trainee slot: owners with no trainee credit yet go first, then fewest prior
+  // trainee trials, then oldest registration. A trainee mill cannot burn another owner's
+  // quota; each trainee owner has its own 0.25 credit cap.
+  candidates.sort((a, b) => {
+    const aHas = (net.traineeCreditByOwner.get(a.ownerId) ?? 0) > 1e-12 ? 1 : 0;
+    const bHas = (net.traineeCreditByOwner.get(b.ownerId) ?? 0) > 1e-12 ? 1 : 0;
+    if (aHas !== bHas) return aHas - bHas;
+    const aCredit = net.traineeCreditByOwner.get(a.ownerId) ?? 0;
+    const bCredit = net.traineeCreditByOwner.get(b.ownerId) ?? 0;
+    if (Math.abs(aCredit - bCredit) > 1e-12) return aCredit - bCredit;
+    const aTrials = net.traineeTrials.get(a.id) ?? 0;
+    const bTrials = net.traineeTrials.get(b.id) ?? 0;
+    if (aTrials !== bTrials) return aTrials - bTrials;
+    return (registrationIndex.get(a.id) ?? 0) - (registrationIndex.get(b.id) ?? 0);
+  });
   void round;
   return candidates[0] ?? null;
 }

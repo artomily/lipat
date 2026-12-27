@@ -55,6 +55,10 @@ export function toPlain(value: unknown): unknown {
       }
       const out: Record<string, unknown> = {};
       for (const key of Object.keys(v as object)) {
+        // Reject prototype-polluting keys instead of copying them onto the plain record.
+        if (key === "__proto__" || key === "constructor" || key === "prototype") {
+          throw new Error(`Forbidden key "${key}" in plain data`);
+        }
         const item = (v as Record<string, unknown>)[key];
         if (item === undefined) continue;
         out[key] = copy(item);

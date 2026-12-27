@@ -36,6 +36,12 @@ export interface Plugin {
   roles: Record<Role, RoleRequirement>;
   validateParams(params: Record<string, unknown>): string[];
   produce(ctx: { taskId: string; params: Record<string, unknown>; agentId: string }): unknown;
+  /**
+   * Optional structural check of a producer's submitted artifact, run by the
+   * core BEFORE the solver or checker ever sees it. Return human-readable errors;
+   * an empty array means valid. A malformed artifact is a producer fault.
+   */
+  validateAuthored?(authored: unknown): string[];
   /** Strip everything the solver must not see (above all, the author's answers). */
   publicView(authored: unknown): unknown;
   solve(ctx: { publicView: unknown; params: Record<string, unknown> }): unknown;

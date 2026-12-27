@@ -110,12 +110,11 @@ export class Network {
   teamCounts = new Map<string, number>();
   ownerCounts = new Map<string, number>();
   workerOutcomeCounts = new Map<string, number>();
-  /** Vouch budget spent by each checker owner on first-time workers (credit, not count). */
-  vouchCreditByOwner = new Map<string, number>();
-  /** Vouch budget spent by each checker owner on trainee co-checks (separate from the worker budget). */
-  traineeVouchByOwner = new Map<string, number>();
   /** Trainee credit spent by each trainee owner (credit, not count). */
   traineeCreditByOwner = new Map<string, number>();
+  /** Fair rotation for trainee slots and newcomer exploration. */
+  traineeTrials = new Map<string, number>();
+  roleHireCounts = new Map<string, number>();
   historyOwnerId: string;
 
   seq = 0;

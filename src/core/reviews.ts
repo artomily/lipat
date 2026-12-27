@@ -67,7 +67,8 @@ export function reputation(net: Network, agentId: string): ReputationSummary {
 export const WORKER_HISTORY_DECAY = 0.75;
 export const TRAINEE_CREDIT_FACTOR = 0.25;
 export const TRAINEE_OWNER_CREDIT_CAP = 0.25;
-export const CHECKER_OWNER_VOUCH_CAP = 0.5;
+/** Cap on the first accepted outcome of any worker with no prior accepted work. */
+export const NEWCOMER_WORKER_CREDIT_CAP = 0.5;
 
 export interface CreditDecision {
   /** Raw credit before newcomer/trainee caps: checker trust × team × task-giver × worker-history discounts. */
@@ -389,6 +390,7 @@ export function seedVerifiedHistory(net: Network, agentId: string, skillId: stri
   for (let i = 0; i < rejected; i++) {
     recordOutcome(net, agentId, skillId, false, { taskId: `seed-reject:${agentId}:${i + 1}`, reason: "past work (seeded history)", silent: true, credit: 1, countsForRepeat: false });
   }
+  agent.seededOutcomes = (agent.seededOutcomes ?? 0) + accepted + rejected;
   const trust = skillTrust(net, agentId, skillId);
   net.log(
     "history.seeded",

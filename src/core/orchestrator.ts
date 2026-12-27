@@ -15,7 +15,7 @@ import { findTraineeChecker } from "./discovery.ts";
 import { observeThenable } from "./plain.ts";
 import { Network, PolicyError, StopError, TaskFailure } from "./network.ts";
 import {
-  CHECKER_OWNER_VOUCH_CAP,
+  NEWCOMER_WORKER_CREDIT_CAP,
   TRAINEE_CREDIT_FACTOR,
   TRAINEE_OWNER_CREDIT_CAP,
   commitCreditUse,
@@ -59,6 +59,9 @@ interface TraineeRun {
   agreed: boolean;
   mentorTrustBefore: number;
 }
+
+/** A checker needs at least this much prior trust to mentor a zero-trust trainee. */
+const MENTOR_MIN_TRUST = 0.5;
 
 class RoleFault extends Error {
   role: Role;
@@ -165,6 +168,17 @@ export class Orchestrator {
           const pSub = this.roleStep("producer", producer, pOffer, round, () => this.submit(producer, pOffer, { artifact: authored }));
           // Every later step reads the frozen plain snapshot stored at the signing boundary, never the caller's live object.
           const signedAuthored = pSub.artifact;
+          // Validate the producer's artifact BEFORE the solver or checker sees it.
+          // A malformed/unsupported artifact is a producer fault, never the honest solver's.
+          if (plugin.validateAuthored) {
+            const authoredErrors = this.roleStep("producer", producer, pOffer, round, () => plugin.validateAuthored!(signedAuthored));
+            if (!Array.isArray(authoredErrors)) {
+              throw new RoleFault("producer", producer, pOffer, round, "Task module returned malformed authored-artifact validation.");
+            }
+            if (authoredErrors.length > 0) {
+              throw new RoleFault("producer", producer, pOffer, round, `Invalid authored artifact: ${authoredErrors.slice(0, 3).join("; ")}`);
+            }
+          }
 
           // --------------------------------------------------------- solver
           await net.checkpoint(task, "solver.search");
@@ -568,8 +582,8 @@ export class Orchestrator {
   /**
    * CORE RULE 2 + 3: credit an outcome with all discounts and caps.
    *  raw = checker prior trust × team × task-giver × worker-history discounts.
-   *  first-time worker: capped by the checker owner's total vouch budget.
-   *  trainee: × TRAINEE_CREDIT_FACTOR, capped by trainee owner's budget and checker owner's vouch budget.
+   *  first accepted outcome of a worker (even after rejections): capped per worker at 0.50.
+   *  trainee: × TRAINEE_CREDIT_FACTOR, capped by that trainee owner's 0.25 quota.
    */
   private recordCreditedOutcome(
     net: Network,
@@ -594,7 +608,8 @@ export class Orchestrator {
       taskOwnerId: ctx.taskOwnerId,
     });
     const prior = net.skillTrust(workerId, skillId);
-    const firstTime = prior.accepted + prior.rejected === 0;
+    // Cap on the first ACCEPTED outcome. A rejected outcome first does not lift the cap (fixes vouch-bypass).
+    const firstAccepted = prior.accepted === 0;
     let credit = decision.credit;
     let note: string;
 
@@ -603,26 +618,18 @@ export class Orchestrator {
     } else {
       note = `Credit ${credit.toFixed(3)} = checker prior trust ${decision.checkerFactor.toFixed(3)} × team discount ${decision.teamFactor.toFixed(3)} × same-task-giver discount ${decision.ownerFactor.toFixed(3)} × worker-history discount ${decision.historyFactor.toFixed(3)}.`;
       if (accepted && credit > 0 && ctx.kind === "trainee") {
-        credit *= TRAINEE_CREDIT_FACTOR;
         const traineeOwner = ctx.traineeOwnerId ?? ctx.vouchOwnerId;
         const traineeUsed = net.traineeCreditByOwner.get(traineeOwner) ?? 0;
         const traineeRemain = Math.max(0, TRAINEE_OWNER_CREDIT_CAP - traineeUsed);
-        const vouchUsed = net.traineeVouchByOwner.get(ctx.vouchOwnerId) ?? 0;
-        const vouchRemain = Math.max(0, CHECKER_OWNER_VOUCH_CAP - vouchUsed);
+        const beforeCap = Math.round(credit * TRAINEE_CREDIT_FACTOR * 10000) / 10000;
+        credit = Math.round(Math.min(beforeCap, traineeRemain) * 10000) / 10000;
+        note += ` Trainee factor ${TRAINEE_CREDIT_FACTOR.toFixed(2)} and per-owner quota applied: ${beforeCap.toFixed(3)} → ${credit.toFixed(3)} (trainee owner remaining ${traineeRemain.toFixed(3)} of ${TRAINEE_OWNER_CREDIT_CAP.toFixed(2)}). Other owners' quotas are untouched.`;
+        if (credit > 0) net.traineeCreditByOwner.set(traineeOwner, traineeUsed + credit);
+      } else if (accepted && credit > 0 && firstAccepted) {
+        // Per-worker newcomer cap: fair to every newcomer and cannot be burned by someone else.
         const beforeCap = credit;
-        credit = Math.round(Math.min(credit, traineeRemain, vouchRemain) * 10000) / 10000;
-        note += ` Trainee factor ${TRAINEE_CREDIT_FACTOR.toFixed(2)} and caps applied: ${beforeCap.toFixed(3)} → ${credit.toFixed(3)} (trainee owner remaining ${traineeRemain.toFixed(3)}, mentor owner trainee-vouch remaining ${vouchRemain.toFixed(3)}).`;
-        if (credit > 0) {
-          net.traineeCreditByOwner.set(traineeOwner, traineeUsed + credit);
-          net.traineeVouchByOwner.set(ctx.vouchOwnerId, vouchUsed + credit);
-        }
-      } else if (accepted && credit > 0 && firstTime) {
-        const used = net.vouchCreditByOwner.get(ctx.vouchOwnerId) ?? 0;
-        const remaining = Math.max(0, CHECKER_OWNER_VOUCH_CAP - used);
-        const beforeCap = credit;
-        credit = Math.round(Math.min(credit, remaining) * 10000) / 10000;
-        if (credit < beforeCap) note += ` Capped by checker owner's newcomer vouch budget (${CHECKER_OWNER_VOUCH_CAP.toFixed(2)} total): ${beforeCap.toFixed(3)} → ${credit.toFixed(3)}.`;
-        if (credit > 0) net.vouchCreditByOwner.set(ctx.vouchOwnerId, used + credit);
+        credit = Math.round(Math.min(credit, NEWCOMER_WORKER_CREDIT_CAP) * 10000) / 10000;
+        if (credit < beforeCap) note += ` First accepted outcome capped per worker at ${NEWCOMER_WORKER_CREDIT_CAP.toFixed(2)}: ${beforeCap.toFixed(3)} → ${credit.toFixed(3)}.`;
       }
     }
 
@@ -658,7 +665,7 @@ export class Orchestrator {
   ): Promise<TraineeRun | undefined> {
     const net = this.network;
     const { producer, solver, mentor, authored, solution, failedCheckers } = ctx;
-    if (mentor.trustBefore <= 1e-9) return undefined;
+    if (mentor.trustBefore < MENTOR_MIN_TRUST) return undefined;
     const exclude = [...failedCheckers, mentor.agent.id, producer.id, solver.id];
     const excludeOwners = [producer.ownerId, solver.ownerId, mentor.agent.ownerId];
     const candidate = findTraineeChecker(net, task, round, exclude, excludeOwners);
@@ -676,10 +683,12 @@ export class Orchestrator {
         exclude,
         excludeOwners,
         maxTrust: 0,
+        preferAgentId: candidate.id,
       });
       if (!pick.offer) return undefined;
       offer = pick.offer;
       trainee = net.agents.get(offer.agentId)!;
+      net.traineeTrials.set(trainee.id, (net.traineeTrials.get(trainee.id) ?? 0) + 1);
       // Record the selection before the work starts so a failed trainee is still visible in the round.
       roundRec.traineeCheckerId = trainee.id;
 
@@ -697,7 +706,7 @@ export class Orchestrator {
         { id: trainee.id, name: trainee.name },
         `Trainee checker ${trainee.name} co-checked with ${mentor.agent.name}: ${agreed ? "agreed" : "disagreed"} (${signed.accepted ? "accepted" : "rejected"})`,
         agreed
-          ? "A zero-trust checker can earn its first reputation only by co-checking with a checker who was already trusted before the task and reaching the same accept/reject decision. Its credit is small and capped per trainee owner and checker owner."
+          ? "A zero-trust checker can earn its first reputation only by co-checking with a checker who was already trusted before the task and reaching the same accept/reject decision. Its credit is a quarter of the normal formula, capped per trainee owner; slots go first to owners without trainee credit."
           : "The trainee reached a different decision from the trusted mentor, so it earns no credit. The mentor's verdict still decides the task.",
         task.id,
         { round, traineeId: trainee.id, mentorId: mentor.agent.id, agreed, mentorTrustBefore: mentor.trustBefore },
