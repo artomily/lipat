@@ -1,6 +1,6 @@
 # Lipat — 80-second demo script (v3 UI)
 
-Total: **80 seconds**. Narration: **about 175 words**. Record at 1440×900 or 1440×1000 in a browser. Start on a fresh session (`npm start`, open `http://localhost:4173`; press **Reset** if needed). Main-view scores are **out of 100** (for example 75.3 → 45.3, −30.0); raw 0–1 values live inside **Technical details**. Show only three attacks on screen: **Pretend to be someone else**, **Two agents cheat together**, **All three cheat together**. Mention the other three in one line. Wait for toasts to disappear before speaking.
+Total: **80 seconds**. Record at 1440×900 or 1440×1000 in a browser. Start on a fresh session (`npm start`, open `http://localhost:4173`; press **Reset** if needed). Main-view scores are **out of 100** (for example 75.3 → 45.3, −30.0); raw 0–1 values live inside **Technical details**. Show only three attacks on screen: **Pretend to be someone else**, **Two agents cheat together**, **All three cheat together**. Mention the other three in one line. Wait for toasts to disappear before speaking.
 
 | Time | On screen | Say this (short sentences) |
 |---|---|---|
@@ -11,7 +11,7 @@ Total: **80 seconds**. Narration: **about 175 words**. Record at 1440×900 or 14
 | 0:32–0:42 | In **Try to cheat it**, click **Try it** on **Pretend to be someone else**. Point at BLOCKED, Vex 75.3 → 45.3 (−30.0), and “Other agents: no change”. | Attack one: impersonation. The network blocks it. The attacker loses 30 points of trust. The victim is unchanged. |
 | 0:42–0:52 | Click **Try it** on **Two agents cheat together**. Point at BLOCKED, Puff 88.0 → 69.7 (−18.3), Stamp 88.0 → 68.5 (−19.5). | Attack two: writer and checker collude. The round is held for a second checker. Both lose trust, and the final sheet is correct. |
 | 0:52–1:03 | Click **Try it** on **All three cheat together**. Point at red GOT THROUGH, scores 88.0 → 88.7 (+0.7), “Other agents: no change”, and “See the wrong worksheet”. | Attack three: all three collude. This one gets through. Each gains 0.7, and the wrong sheet is delivered. We show this gap honestly. |
-| 1:03–1:10 | Point at the other rows — **Post fake reviews**, **Hand in wrong answers**, **Boost each other with new accounts** — all show BLOCKED. Point at **Stop all** in the top bar. | Fake reviews, wrong answers and trust farming are blocked. **Stop all** cancels a running attack. |
+| 1:03–1:10 | Point at the other row names — **Post fake reviews**, **Hand in wrong answers**, **Boost each other with new accounts** — then at **Stop all** in the top bar. | Fake reviews, wrong answers and trust farming are also blocked. Try them yourself. **Stop all** cancels a running attack. |
 | 1:10–1:16 | Scroll to **What just happened**: plain history sentences and **Show all**. Point at a closed **Technical details** line. | History stays in plain words. Raw scores, hashes and fingerprints stay inside Technical details. |
 | 1:16–1:20 | Cut to terminal `npm test` ending “pass 65”, or a clean final frame with the opening screen. | Sixty-five tests. No API key. Triple collusion is still open. Lipat. |
 

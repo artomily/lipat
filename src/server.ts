@@ -475,7 +475,7 @@ export function createLipatServer(options: LipatServerOptions = {}): Server {
             sendJson(res, 200, { ok: true, report: withFlag }, headers);
           } catch (error) {
             if (error instanceof AttackCancelledError) {
-              sendJson(res, 409, { ok: false, cancelled: true, error: "Stopped by human: the attack was cancelled. No report was saved." }, headers);
+              sendJson(res, 200, { ok: true, cancelled: true, error: "Stopped by human: the attack was cancelled. No report was saved." }, headers);
             } else {
               throw error;
             }

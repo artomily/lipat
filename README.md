@@ -97,7 +97,7 @@ src/
     fractions.ts          the only file that knows fractions
     index.ts              plugin registry
 public/                   index.html, app.js, styles.css (vanilla, responsive 390–1440+); fonts/ (Archivo + OFL), images/ (WebP origami art)
-tests/                    65 tests, including fixed QA probe regressions for 4 rounds
+tests/                    65 tests, including fixed QA probe regressions through round 7
 docs/                     screenshots used here
 ```
 
@@ -307,7 +307,7 @@ Notes reported by the attacks themselves:
 - `workflow.test.ts` — full three-agent task, solver never sees answers, stop mid-task, Stop all, stopped agent skipped/resumed.
 - `attacks.test.ts` — all six attack reports, including fake-review honesty, bad-work reassignment and the triple-collusion honest gap.
 - `ai.test.ts` — rule-based mode with no key, optional adapter against a local mock server, fallback without leaking the key.
-- `probes.test.ts` — fixed regressions for independent QA rounds 1, 2 and 3:
+- `probes.test.ts` — fixed regressions from seven independent QA rounds:
   - probes 01–07 (owner framing/name collisions, replay, fake certificates and immutability, sybil farming, review/work permissions, 44-scenario stop matrix + HTTP stop, stop-all cancelling an attack);
   - G1 trainee sabotage (throw / malformed verdict / hanging promise) and writer/solver/checker fault isolation;
   - G2 getter and timer mutation of signed work — snapshot at intake, one getter read, honest first checker not framed;

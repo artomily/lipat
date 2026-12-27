@@ -1225,6 +1225,13 @@ a {
   margin: 0 0 10px;
 }
 
+.tech-body a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 2px 0;
+}
+
 .tech-section + .tech-section {
   margin-top: 26px;
   padding-top: 24px;

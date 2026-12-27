@@ -86,6 +86,7 @@
   let pollTimer = null;
   let connectionWarned = false;
   let foldTimer = null;
+  let pendingFocusKey = null;
   const openDetails = new Set();
   const worksheetCache = new Map();
   const reducedMotion = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
@@ -1004,16 +1005,21 @@ td.ans { width: 72px; text-align: right; font-weight: 800; white-space: nowrap; 
   }
 
   function restoreFocus(key) {
-    if (!key) return;
+    if (!key) return false;
     let el = null;
     if (key.id) el = document.getElementById(key.id);
     else if (key.focusKey) el = document.querySelector(`[data-focus-key="${CSS.escape(key.focusKey)}"]`);
-    if (el instanceof HTMLElement && !el.disabled && !el.hidden) el.focus({ preventScroll: true });
+    if (el instanceof HTMLElement && !el.disabled && !el.hidden && !el.closest("[hidden]")) {
+      el.focus({ preventScroll: true });
+      return true;
+    }
+    return false;
   }
 
   function render() {
     if (!state) return;
     const focus = focusKeyOf(document.activeElement);
+    if (focus) pendingFocusKey = focus;
     renderHeader();
     renderHero();
     renderTeam();
@@ -1021,7 +1027,7 @@ td.ans { width: 72px; text-align: right; font-weight: 800; white-space: nowrap; 
     renderAttacks();
     renderHistory();
     applyArt();
-    if (focus) restoreFocus(focus);
+    if (pendingFocusKey && restoreFocus(pendingFocusKey)) pendingFocusKey = null;
   }
 
   // -------------------------------------------------------------------- refresh
@@ -1130,6 +1136,7 @@ td.ans { width: 72px; text-align: right; font-weight: 800; white-space: nowrap; 
       pendingRun = false;
       openAttackId = null;
       showAllHistory = false;
+      pendingFocusKey = null;
       openDetails.clear();
       worksheetCache.clear();
       const res = await api("/api/reset", "POST", "{}");
@@ -1152,17 +1159,21 @@ td.ans { width: 72px; text-align: right; font-weight: 800; white-space: nowrap; 
       runningAttack = attackId;
       attackError = null;
       openAttackId = attackId;
+      pendingFocusKey = { focusKey: `attack-${attackId}` };
       render();
       const res = await api(`/api/attack/${encodeURIComponent(attackId)}`, "POST", "{}");
       if (state?.session?.id !== sessionId) return;
       if (runningAttack === attackId) runningAttack = null;
-      if (res.ok) {
+      if (res.data?.cancelled === true) {
+        openAttackId = attackId;
+        attackError = { id: attackId, message: "Stopped by a human. The attack was cancelled and no report was saved." };
+      } else if (res.ok) {
         openAttackId = attackId;
       } else {
         openAttackId = attackId;
-        const message = res.data?.cancelled ? "Stopped by a human. The attack was cancelled and no report was saved." : res.error || "The attack could not finish.";
+        const message = res.error || "The attack could not finish.";
         attackError = { id: attackId, message };
-        toast(message, res.data?.cancelled ? "warn" : "error");
+        toast(message, "error");
       }
       await refreshAfterAction();
       return;

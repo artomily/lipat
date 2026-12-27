@@ -778,7 +778,8 @@ test("QA probe 07: Stop all cancels a running attack on the HTTP server and stor
     assert.equal(stop.status, 200);
     assert.ok(stopMs < 100, `stop-all answered in ${stopMs}ms`);
     assert.equal(JSON.parse(stop.body).attackCancelled, true);
-    assert.equal(attackRes.status, 409);
+    assert.equal(attackRes.status, 200);
+    assert.equal(attackBody.ok, true);
     assert.equal(attackBody.cancelled, true);
     assert.equal(attackBody.report, undefined, "a cancelled attack must not return a report");
     assert.ok(attackMs < 1000, `attack should be cancelled promptly, took ${attackMs}ms after stop started`);
