@@ -15,7 +15,9 @@
     "attack:impersonation": "node src/cli.ts attack impersonation",
     "attack:fake-reviews": "node src/cli.ts attack fake-reviews",
     "attack:bad-work": "node src/cli.ts attack bad-work",
-    "attack:collusion": "node src/cli.ts attack collusion"
+    "attack:collusion": "node src/cli.ts attack collusion",
+    "attack:collusion-triple": "node src/cli.ts attack collusion-triple",
+    "attacks": "node src/cli.ts attacks"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

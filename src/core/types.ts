@@ -1,5 +1,5 @@
 import type { SignedEnvelope } from "./crypto.ts";
-import type { CheckVerdict, Plugin } from "../plugins/types.ts";
+import type { CheckVerdict, ComparatorResult, Plugin } from "../plugins/types.ts";
 
 export type Role = "producer" | "solver" | "checker";
 export type AgentKind = "rule-based" | "ai-assisted";
@@ -8,11 +8,27 @@ export const PERMS = {
   produce: "work.produce",
   solve: "work.solve",
   verify: "work.verify",
+  review: "review.give",
 } as const;
 
 export interface Skill {
   id: string;
   level: number;
+}
+
+/**
+ * Proof that an agent belongs to an owner. Only the owner's private key can make
+ * this signature, so nobody can register an agent under someone else's owner ID.
+ */
+export interface OwnerAuthorization {
+  ownerId: string;
+  agentId: string;
+  agentName: string;
+  agentPublicKey: string;
+  skills: Skill[];
+  permissions: string[];
+  issuedAt: number;
+  signature: string;
 }
 
 export interface AgentProfile {
@@ -26,6 +42,7 @@ export interface AgentProfile {
   bio: string;
   color: string;
   createdAt: number;
+  ownerAuthorization: OwnerAuthorization;
 }
 
 /** Optional malicious/bespoke behaviour layered on top of an agent's normal plugin work. */
@@ -38,6 +55,8 @@ export interface AgentBehavior {
 export interface AgentRecord extends AgentProfile {
   privateKey: string;
   stopped: boolean;
+  /** Timeline sequence number of the latest stop, used to tell "stopped before" from "stopped during" a task. */
+  stoppedSeq?: number;
   busyTaskId: string | null;
   behavior?: AgentBehavior;
   attackRole?: string;
@@ -59,8 +78,12 @@ export interface Demerit {
 }
 
 export interface OutcomeCount {
+  /** Raw verified outcomes (shown as history). */
   accepted: number;
   rejected: number;
+  /** Weighted credit that actually moves trust. Bounded by checker trust and repetition discounts. */
+  acceptedCredit: number;
+  rejectedCredit: number;
 }
 
 export interface SkillTrust {
@@ -68,6 +91,8 @@ export interface SkillTrust {
   level: number;
   accepted: number;
   rejected: number;
+  acceptedCredit: number;
+  rejectedCredit: number;
   base: number;
   demeritPoints: number;
   penalty: number;
@@ -172,6 +197,13 @@ export interface EvidenceRecord {
   parties: string[];
 }
 
+export interface EvidenceVerification {
+  ok: boolean;
+  reasons: string[];
+  hash: string;
+  parties: string[];
+}
+
 export interface ReviewRecord {
   id: string;
   at: number;
@@ -208,11 +240,33 @@ export interface RoundRecord {
   round: number;
   producerId?: string;
   solverId?: string;
+  /** First checker hired in this round. */
   checkerId?: string;
+  /** Set when the module comparator forced a second, independent checker. */
+  secondCheckerId?: string;
+  /** True when comparator disagreement + checker acceptance held the round for a second checker. */
+  held?: boolean;
+  comparator?: ComparatorResult;
   accepted?: boolean;
+  /** First checker's verdict. */
   verdict?: CheckVerdict;
+  /** Second checker's verdict, when a round was held. */
+  secondVerdict?: CheckVerdict;
+  /** Zero-trust checker invited to co-check with a trusted checker (apprenticeship). */
+  traineeCheckerId?: string;
+  traineeAgreed?: boolean;
   blamed?: "producer" | "solver" | "both" | "checker" | "none";
   summary?: string;
+}
+
+export interface SeededRecord {
+  agentId: string;
+  agentName: string;
+  skillId: string;
+  accepted: number;
+  rejected: number;
+  score: number;
+  at: number;
 }
 
 export interface TaskRecord {
@@ -228,6 +282,8 @@ export interface TaskRecord {
   status: "queued" | "running" | "completed" | "failed" | "stopped";
   statusNote?: string;
   maxRounds: number;
+  /** Timeline sequence at task start, for detecting agents stopped mid-task before hire. */
+  startSeq?: number;
   rounds: RoundRecord[];
   discoveries: DiscoveryRecord[];
   worksheetHtml?: string;

@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ATTACK_IDS, isAttackId, runAttack, type AttackReport } from "./attacks.ts";
+import { ATTACK_IDS, AttackCancelledError, isAttackId, runAttack, type AttackReport } from "./attacks.ts";
 import { modeFromEnv } from "./ai.ts";
 import { createBaseNetwork, worksheetTask, type DemoNetwork } from "./demo.ts";
 import { PolicyError } from "./core/network.ts";
@@ -25,6 +25,7 @@ interface Session extends DemoNetwork {
   lastSeen: number;
   runningTaskId: string | null;
   attackBusy: boolean;
+  attackAbort: AbortController | null;
   reports: Map<string, AttackReport>;
   sheets: Map<string, AttackSheet>;
 }
@@ -91,20 +92,39 @@ function publicAgent(session: Session, agentId: string): Json | null {
   const a = net.agents.get(agentId);
   if (!a) return null;
   const rep = net.reputation(agentId);
+  const sameName = net.sameNameAgents(agentId).filter((id) => id !== agentId);
+  const sameOwnerName = net.sameNameOwners(a.ownerId).filter((id) => id !== a.ownerId);
   return {
     id: a.id,
+    fingerprint: net.agentFingerprint(a.id),
     name: a.name,
+    nameCollision: sameName.length > 0,
+    nameCollisionWith: sameName.map((id) => ({ agentId: id, fingerprint: net.agentFingerprint(id), ownerName: net.owners.get(net.agents.get(id)!.ownerId)?.name ?? "" })),
     ownerId: a.ownerId,
     ownerName: net.owners.get(a.ownerId)?.name ?? "Unknown owner",
+    ownerFingerprint: net.ownerFingerprint(a.ownerId),
+    ownerNameCollision: sameOwnerName.length > 0,
+    ownerNameCollisionWith: sameOwnerName.map((id) => ({ ownerId: id, fingerprint: net.ownerFingerprint(id) })),
     publicKey: a.publicKey,
     bio: a.bio,
     color: a.color,
     kind: a.kind,
     skills: a.skills.map((s) => {
       const t = rep.skills.find((x) => x.skillId === s.id)!;
-      return { id: s.id, level: s.level, accepted: t.accepted, rejected: t.rejected, base: t.base, penalty: t.penalty, score: t.score };
+      return {
+        id: s.id,
+        level: s.level,
+        accepted: t.accepted,
+        rejected: t.rejected,
+        acceptedCredit: t.acceptedCredit,
+        rejectedCredit: t.rejectedCredit,
+        base: t.base,
+        penalty: t.penalty,
+        score: t.score,
+      };
     }),
     permissions: a.permissions,
+    ownerAuthorization: a.ownerAuthorization,
     stopped: a.stopped,
     busyTaskId: a.busyTaskId,
     demerits: rep.demerits,
@@ -139,12 +159,23 @@ function taskSummary(task: TaskRecord, network: DemoNetwork["network"]): Json {
       producerId: r.producerId,
       solverId: r.solverId,
       checkerId: r.checkerId,
+      secondCheckerId: r.secondCheckerId,
+      held: r.held === true,
       accepted: r.accepted,
       blamed: r.blamed,
       summary: r.summary,
       issues: r.verdict?.issues ?? [],
+      secondSummary: r.secondVerdict?.summary,
+      secondIssues: r.secondVerdict?.issues ?? [],
+      comparator: r.comparator ? { agree: r.comparator.agree, summary: r.comparator.summary } : null,
+      traineeCheckerId: r.traineeCheckerId,
+      traineeAgreed: r.traineeAgreed,
     })),
-    discoveries: task.discoveries,
+    discoveries: task.discoveries.map((d) => ({
+      ...d,
+      selectedFingerprint: d.selected ? network.agentFingerprint(d.selected) : null,
+      candidates: d.candidates.map((c) => ({ ...c, fingerprint: network.agentFingerprint(c.agentId) })),
+    })),
     worksheetAvailable: !!task.worksheetHtml,
     worksheetHash: task.worksheetHash,
     evidenceHash: task.evidenceHash,
@@ -168,6 +199,7 @@ function stateFor(session: Session, env: NodeJS.ProcessEnv): Json {
     .slice(0, 6)
     .map((t) => taskSummary(t, net));
   const latest = tasks[0] ?? null;
+  const coreIds = new Set([session.writer.id, session.solver.id, session.checker.id]);
   const reports = [...session.reports.values()].map((r) => {
     const { worksheetHtml: _html, ...rest } = r;
     return { ...rest, worksheetAvailable: session.sheets.has(r.id) };
@@ -178,18 +210,36 @@ function stateFor(session: Session, env: NodeJS.ProcessEnv): Json {
     plugin: {
       id: "fractions.grade7",
       title: "Grade 7 fractions worksheet",
-      description: "8 problems · exact answer key · duplicate and difficulty checks",
+      description: "8 problems · exact answer key · duplicate and difficulty checks · comparator for second-checker hold rule",
       roles: [
         { role: "producer", skill: "fractions.authoring", permission: "work.produce", minLevel: 2 },
         { role: "solver", skill: "fractions.solving", permission: "work.solve", minLevel: 2 },
         { role: "checker", skill: "fractions.checking", permission: "work.verify", minLevel: 2 },
       ],
     },
-    agents: agentOrder.map((id) => publicAgent(session, id)).filter((x): x is Json => x !== null),
+    agents: agentOrder
+      .map((id) => {
+        const a = publicAgent(session, id);
+        return a ? { ...a, core: coreIds.has(id) } : null;
+      })
+      .filter((x) => x !== null) as Json[],
+    seeds: net.seeds,
     task: latest,
     tasks,
-    timeline: net.timeline,
+    timeline: net.timeline.map((e) => ({
+      ...e,
+      actorLabel:
+        e.actorId && net.agents.has(e.actorId)
+          ? `${e.actorName} (${net.agentFingerprint(e.actorId)})`
+          : e.actorId && net.owners.has(e.actorId)
+            ? `${e.actorName} (${net.ownerFingerprint(e.actorId)})`
+            : e.actorName,
+    })),
     reviews: net.reviewList(),
+    creditModel: {
+      summary: "Trust = Wilson lower bound of credited outcomes minus demerits. Credit = checker trust before the task × team discount × same-task-giver discount. A checker with no prior trust gives zero credit.",
+      roots: "Seeded agents are the roots of trust in this demo; the network relies on them.",
+    },
     evidenceCount: net.evidence.size,
     attackIds: ATTACK_IDS,
     reports,
@@ -210,6 +260,7 @@ export function createLipatServer(options: LipatServerOptions = {}): Server {
       lastSeen: Date.now(),
       runningTaskId: null,
       attackBusy: false,
+      attackAbort: null,
       reports: new Map(),
       sheets: new Map(),
     };
@@ -332,6 +383,7 @@ export function createLipatServer(options: LipatServerOptions = {}): Server {
 
         if (pathname === "/api/reset") {
           const old = session;
+          old.attackAbort?.abort();
           const next = makeSession();
           sessions.delete(old.id);
           sendJson(res, 200, stateFor(next, env), { "set-cookie": cookieFor(next.id) });
@@ -361,6 +413,15 @@ export function createLipatServer(options: LipatServerOptions = {}): Server {
 
         if (pathname === "/api/stop-all") {
           const changed = session.network.stopAll();
+          // Stop all also cancels an attack run in the isolated attack network.
+          const attackCancelled = !!session.attackAbort && !session.attackAbort.signal.aborted;
+          session.attackAbort?.abort();
+          sendJson(res, 200, { ok: true, changed, attackCancelled }, headers);
+          return;
+        }
+
+        if (pathname === "/api/resume-all") {
+          const changed = session.network.resumeAll();
           sendJson(res, 200, { ok: true, changed }, headers);
           return;
         }
@@ -394,8 +455,11 @@ export function createLipatServer(options: LipatServerOptions = {}): Server {
             return;
           }
           session.attackBusy = true;
+          const controller = new AbortController();
+          session.attackAbort = controller;
           try {
-            const report = await runAttack(attackId, { stepDelayMs: Math.min(30, defaultDelay) });
+            const report = await runAttack(attackId, { stepDelayMs: Math.min(30, defaultDelay), signal: controller.signal });
+            if (controller.signal.aborted) throw new AttackCancelledError();
             const { worksheetHtml, ...stripped } = report;
             session.reports.set(report.id, { ...stripped, worksheetHtml });
             if (worksheetHtml) {
@@ -409,7 +473,14 @@ export function createLipatServer(options: LipatServerOptions = {}): Server {
             }
             const withFlag = { ...stripped, worksheetAvailable: !!worksheetHtml };
             sendJson(res, 200, { ok: true, report: withFlag }, headers);
+          } catch (error) {
+            if (error instanceof AttackCancelledError) {
+              sendJson(res, 409, { ok: false, cancelled: true, error: "Stopped by human: the attack was cancelled. No report was saved." }, headers);
+            } else {
+              throw error;
+            }
           } finally {
+            if (session.attackAbort === controller) session.attackAbort = null;
             session.attackBusy = false;
             session.lastSeen = Date.now();
           }

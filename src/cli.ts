@@ -2,8 +2,18 @@
 // Command line entry: demo, attacks, tests are run through npm scripts.
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { runAttack, runImpersonationAttack, runFakeReviewsAttack, runBadWorkAttack, runCollusionAttack, ATTACK_IDS, isAttackId, type AttackReport } from "./attacks.ts";
-import { createBaseNetwork, SKILLS, worksheetTask } from "./demo.ts";
+import {
+  runAttack,
+  runImpersonationAttack,
+  runFakeReviewsAttack,
+  runBadWorkAttack,
+  runCollusionAttack,
+  runTripleCollusionAttack,
+  ATTACK_IDS,
+  isAttackId,
+  type AttackReport,
+} from "./attacks.ts";
+import { createBaseNetwork, worksheetTask } from "./demo.ts";
 import { modeFromEnv } from "./ai.ts";
 import type { TaskRecord } from "./core/types.ts";
 
@@ -24,6 +34,11 @@ function pct(n: number): string {
   return `${(n * 100).toFixed(1)}%`;
 }
 
+function networkFieldFingerprint(id: string): string {
+  const idx = id.indexOf("_");
+  return idx < 0 ? id.slice(0, 12) : `${id.slice(0, idx + 1)}${id.slice(idx + 1, idx + 9)}`;
+}
+
 function fmt(n: number): string {
   return n.toFixed(3);
 }
@@ -32,7 +47,7 @@ function printTaskSummary(task: TaskRecord, file?: string): void {
   console.log(`${rule()}`);
   console.log(`TASK  ${task.title}`);
   console.log(`ID    ${task.id}`);
-  console.log(`STATE ${task.status.toUpperCase()}${task.failureReason ? ` — ${task.failureReason}` : ""}`);
+  console.log(`STATE ${task.status.toUpperCase()}${task.failureReason ? ` — ${task.failureReason}` : task.statusNote ? ` — ${task.statusNote}` : ""}`);
   const last = task.rounds[task.rounds.length - 1];
   if (last) {
     console.log(`ROUNDS ${task.rounds.length} · last verdict: ${last.verdict?.summary ?? "none"}`);
@@ -46,7 +61,8 @@ function printTaskSummary(task: TaskRecord, file?: string): void {
     console.log(`  ${d.reason}`);
     for (const c of d.candidates) {
       const mark = c.selected ? "▶" : c.eligible ? "·" : "×";
-      console.log(`  ${mark} ${c.name.padEnd(10)} trust ${fmt(c.score)}  ${c.reasons.join("; ")}`);
+      const fp = networkFieldFingerprint(c.agentId);
+      console.log(`  ${mark} ${(c.name + " " + fp).padEnd(22)} trust ${fmt(c.score)}  ${c.reasons.join("; ")}`);
     }
   });
 }
@@ -67,12 +83,18 @@ async function commandDemo(): Promise<number> {
   await orchestrator.runTask(task.id);
   const file = task.worksheetHtml ? saveOut(`worksheet-${task.id}.html`, task.worksheetHtml) : undefined;
   console.log(`\nLIPAT DEMO · ${modeFromEnv(process.env).label}\n${rule()}`);
+  console.log("SEEDED DEMO HISTORY (fixture, not live work): starting trust comes from signed historical certificates.");
+  for (const s of network.seeds) {
+    console.log(`  ${(s.agentName + " " + network.agentFingerprint(s.agentId)).padEnd(22)} ${s.skillId.padEnd(20)} ${String(s.accepted).padStart(2)} accepted, ${s.rejected} rejected → ${fmt(s.score)}`);
+  }
+  console.log("These seeded agents are the roots of trust; the network depends on them.");
+  console.log("New agents start at 0. Credit needs a trusted checker; a new checker must co-check with a trusted one and agree. Discovery is greedy, so a newcomer is picked only when no higher-trust eligible agent is available (see README).");
   printTaskSummary(task, file);
   printTimeline(task, network, 18);
   console.log(`\n${rule()}\nTRUST AFTER TASK\n${rule()}`);
   for (const a of [writer, solver, checker]) {
     console.log(
-      `${a.name.padEnd(6)} owner ${(network.owners.get(a.ownerId)?.name ?? "").padEnd(20)} ` +
+      `${(a.name + " " + network.agentFingerprint(a.id)).padEnd(20)} owner ${(network.owners.get(a.ownerId)?.name ?? "").padEnd(20)} ` +
         a.skills.map((s) => `${s.id}: ${pct(network.score(a.id, s.id))}`).join(" · "),
     );
   }
@@ -88,6 +110,7 @@ function printReport(r: AttackReport): string | undefined {
   console.log(`${rule("═")}`);
   console.log(`STATUS  ${r.statusLine}`);
   console.log(`GOAL    ${r.goal}`);
+  console.log(`NOTE    Starting trust values are seeded demo history (fixtures), not work done in this run.`);
   console.log(`\nWHAT WAS TRIED`);
   r.attempted.forEach((a) => console.log(`  • ${a}`));
   console.log(`\nNETWORK RESPONSE`);
@@ -96,7 +119,7 @@ function printReport(r: AttackReport): string | undefined {
   for (const c of r.reputationChanges) {
     const arrow = `${fmt(c.before)} → ${fmt(c.after)}`;
     const delta = `${c.delta >= 0 ? "+" : ""}${fmt(c.delta)}`;
-    console.log(`  ${c.name.padEnd(9)} ${String(c.role).padEnd(27)} ${c.skill.padEnd(20)} ${arrow.padEnd(18)} ${delta}`);
+    console.log(`  ${(c.name + " " + c.fingerprint).padEnd(22)} ${String(c.role).padEnd(27)} ${c.skill.padEnd(20)} ${arrow.padEnd(18)} ${delta}`);
   }
   console.log(`\nOUTCOME\n  ${r.outcome}`);
   console.log(`\nHONEST NOTES`);
@@ -128,6 +151,7 @@ async function commandAttacks(): Promise<number> {
     "fake-reviews": () => runFakeReviewsAttack(),
     "bad-work": () => runBadWorkAttack(),
     collusion: () => runCollusionAttack(),
+    "collusion-triple": () => runTripleCollusionAttack(),
   };
   console.log(`\nLIPAT · ATTACK SUITE · ${modeFromEnv(process.env).label}\n${rule("═")}`);
   for (const id of ATTACK_IDS) {
@@ -146,7 +170,8 @@ Usage:
   npm run attack:impersonation    Attack 1: forged identity
   npm run attack:fake-reviews     Attack 2: stars from extra accounts
   npm run attack:bad-work         Attack 3: subtle wrong solution
-  npm run attack:collusion        Variant 4: collusion that still passes (honest gap)
+  npm run attack:collusion        Variant 4: writer + checker collusion (now held, then blocked)
+  npm run attack:collusion-triple Attack 5: all three collude (honest gap that still passes)
   npm test                        Run all tests
   npm run typecheck               TypeScript check (no emit)
 
@@ -190,5 +215,3 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     process.exit(1);
   });
 }
-
-void SKILLS;

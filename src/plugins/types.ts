@@ -22,6 +22,12 @@ export interface CheckVerdict {
   detail?: Record<string, unknown>;
 }
 
+export interface ComparatorResult {
+  agree: boolean;
+  summary: string;
+  detail?: unknown;
+}
+
 export interface Plugin {
   id: string;
   title: string;
@@ -34,6 +40,12 @@ export interface Plugin {
   publicView(authored: unknown): unknown;
   solve(ctx: { publicView: unknown; params: Record<string, unknown> }): unknown;
   check(ctx: { authored: unknown; solution: unknown; params: Record<string, unknown> }): CheckVerdict;
+  /**
+   * Cheap cross-check run by the core after producer and solver submit.
+   * The core only reads `agree`: if the two results disagree while the checker
+   * accepts, the round is held for a second independent checker.
+   */
+  compare(ctx: { authored: unknown; solution: unknown; params: Record<string, unknown> }): ComparatorResult;
   render(ctx: {
     authored: unknown;
     solution: unknown;

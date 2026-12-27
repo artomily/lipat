@@ -155,23 +155,30 @@ test("Stop all stops every agent mid-task and cancels the running task", async (
   assert.equal(network.timeline.some((e) => e.type === "task.completed"), false);
 });
 
-test("a stopped agent is skipped by discovery; resuming lets a new task finish", async () => {
+test("a stopped agent is skipped by discovery; resuming brings it back", async () => {
   const base = createBaseNetwork();
-  const { network, orchestrator, teacher, writer } = base;
+  const { network, orchestrator, teacher, writer, bench } = base;
   network.stopAgent(writer.id);
 
-  const blockedTask = network.createTask(worksheetTask(teacher.id, "Blocked run"));
-  await orchestrator.runTask(blockedTask.id);
-  assert.equal(blockedTask.status, "failed");
-  assert.match(blockedTask.failureReason ?? "", /No eligible producer/);
-  const d = blockedTask.discoveries[0];
-  assert.equal(d.selected, null);
-  assert.match(d.candidates.find((c) => c.agentId === writer.id)?.reasons.join(" ") ?? "", /stopped by human/);
-  assert.equal(blockedTask.worksheetHtml, undefined);
+  // The bench writer is eligible, so the task still finishes with the next-best candidate.
+  const benchTask = network.createTask(worksheetTask(teacher.id, "Bench run"));
+  await orchestrator.runTask(benchTask.id);
+  assert.equal(benchTask.status, "completed", benchTask.failureReason);
+  assert.equal(benchTask.rounds[0].producerId, bench.kira.id);
+  const d = benchTask.discoveries[0];
+  assert.equal(d.selected, bench.kira.id);
+  const stoppedCandidate = d.candidates.find((c) => c.agentId === writer.id)!;
+  assert.equal(stoppedCandidate.eligible, false);
+  assert.match(stoppedCandidate.reasons.join(" "), /stopped by human/);
+  // A stopped agent cannot send messages even if it has a valid contract ID.
+  const offer = [...network.offers.values()].find((o) => o.taskId === benchTask.id && o.role === "producer")!;
+  const refused = network.send(writer.id, "contract.accept", { offerId: offer.id });
+  assert.equal(refused.ok, false);
+  if (!refused.ok) assert.equal(refused.code, "agent_stopped");
 
   network.resumeAgent(writer.id);
   const task = network.createTask(worksheetTask(teacher.id, "Resumed run"));
   await orchestrator.runTask(task.id);
-  assert.equal(task.status, "completed");
+  assert.equal(task.status, "completed", task.failureReason);
   assert.equal(task.rounds[0].producerId, writer.id);
 });

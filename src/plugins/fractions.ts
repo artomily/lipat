@@ -2,7 +2,7 @@
 // This module is the only place that knows anything about fractions.
 import { canonicalHash } from "../core/crypto.ts";
 import { PERMS } from "../core/types.ts";
-import type { CheckVerdict, Plugin, VerdictIssue } from "./types.ts";
+import type { CheckVerdict, ComparatorResult, Plugin, VerdictIssue } from "./types.ts";
 
 export interface Fraction {
   n: number;
@@ -424,6 +424,43 @@ export const fractionsPlugin: Plugin = {
       detail: detail as unknown as Record<string, unknown>,
     };
     return verdict;
+  },
+
+  compare({ authored, solution }) {
+    const a = authored as AuthoredWorksheet;
+    const s = solution as FractionSolution;
+    const solved = new Map<string, Fraction | null>();
+    for (const ans of s.answers ?? []) solved.set(ans.problemId, parserFrac(ans.answer));
+    const problems = a.problems ?? [];
+    const differences: Array<{ problemId: string; prompt: string; writerKey: string | null; solverAnswer: string | null }> = [];
+    for (const p of problems) {
+      const writerKey = parserFrac(p.answer);
+      const solverAnswer = solved.get(p.id) ?? null;
+      const same = writerKey !== null && solverAnswer !== null && eqF(writerKey, solverAnswer);
+      if (!same) {
+        differences.push({
+          problemId: p.id,
+          prompt: p.prompt,
+          writerKey: writerKey ? fmtF(writerKey) : null,
+          solverAnswer: solverAnswer ? fmtF(solverAnswer) : null,
+        });
+      }
+    }
+    if (solved.size !== problems.length) {
+      for (const p of problems) {
+        if (!solved.has(p.id) && !differences.some((d) => d.problemId === p.id)) {
+          differences.push({ problemId: p.id, prompt: p.prompt, writerKey: p.answer ? fmtF(p.answer) : null, solverAnswer: null });
+        }
+      }
+    }
+    const agree = differences.length === 0;
+    const summary = agree
+      ? `Author key and solver answers agree on all ${problems.length} problems.`
+      : `Author key and solver answers differ on ${differences.length} problem(s): ${differences
+          .map((d) => `${d.problemId} (key ${d.writerKey ?? "missing"} vs solver ${d.solverAnswer ?? "missing"})`)
+          .join(", ")}.`;
+    const result: ComparatorResult = { agree, summary, detail: { differences } };
+    return result;
   },
 
   render({ authored, params, meta }) {

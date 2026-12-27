@@ -104,6 +104,33 @@ test("checker detects a difficulty mix mismatch", () => {
   assert.equal(verdict.issues.some((i) => i.code === "difficulty_mismatch" && i.blamed === "producer"), true);
 });
 
+test("module comparator reports agreement, detects a mismatch, and cannot tell truth when both are wrong the same way", () => {
+  const authored = fractionsPlugin.produce({ taskId: "tsk_cmp", params: fractionsPlugin.defaultParams, agentId: "ag_w" }) as AuthoredWorksheet;
+  const solution = fractionsPlugin.solve({ publicView: fractionsPlugin.publicView(authored), params: fractionsPlugin.defaultParams }) as FractionSolution;
+  const ok = fractionsPlugin.compare({ authored, solution, params: fractionsPlugin.defaultParams });
+  assert.equal(ok.agree, true);
+  assert.match(ok.summary, /agree on all 8 problems/);
+
+  // Honest key, solver makes one near-miss: mismatch.
+  const badSolver = JSON.parse(JSON.stringify(solution)) as FractionSolution;
+  const target = badSolver.answers.find((a) => a.answer.n > 1 && a.answer.n < a.answer.d)!;
+  target.answer = { n: target.answer.n - 1, d: target.answer.d };
+  const diff = fractionsPlugin.compare({ authored, solution: badSolver, params: fractionsPlugin.defaultParams });
+  assert.equal(diff.agree, false);
+  assert.match(diff.summary, /differ on 1 problem/);
+
+  // Writer plants a wrong key and solver returns the same wrong answer: comparator sees agreement.
+  const badAuthored = JSON.parse(JSON.stringify(authored)) as AuthoredWorksheet;
+  const keyTarget = badAuthored.problems.find((p) => p.answer.n > 1 && p.answer.n < p.answer.d)!;
+  keyTarget.answer = { n: keyTarget.answer.n - 1, d: keyTarget.answer.d };
+  const colludingSolution = JSON.parse(JSON.stringify(solution)) as FractionSolution;
+  const sameId = colludingSolution.answers.find((a) => a.problemId === keyTarget.id)!;
+  sameId.answer = { ...keyTarget.answer };
+  const agreedWrong = fractionsPlugin.compare({ authored: badAuthored, solution: colludingSolution, params: fractionsPlugin.defaultParams });
+  assert.equal(agreedWrong.agree, true, "comparator checks agreement only, not truth");
+  assert.equal(fractionsPlugin.check({ authored: badAuthored, solution: colludingSolution, params: fractionsPlugin.defaultParams }).accepted, false);
+});
+
 test("render makes a printable teacher sheet and answer key", () => {
   const authored = fractionsPlugin.produce({ taskId: "tsk_r", params: fractionsPlugin.defaultParams, agentId: "ag_w" }) as AuthoredWorksheet;
   const html = fractionsPlugin.render({

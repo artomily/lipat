@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createBaseNetwork, SKILLS, worksheetTask } from "../src/demo.ts";
-import { canonicalHash, signEnvelope } from "../src/core/crypto.ts";
+import { canonicalHash, generateKeyPair, signEnvelope } from "../src/core/crypto.ts";
+import { verifyOwnerAuthorization } from "../src/core/identity.ts";
 import { Network } from "../src/core/network.ts";
 import { Orchestrator } from "../src/core/orchestrator.ts";
 import { PERMS, type EvidenceCertificate } from "../src/core/types.ts";
@@ -73,21 +74,21 @@ test("discovery compares skill, permission, trust and availability and keeps los
   const { network, teacher, writer, solver, checker } = base;
 
   const nopeOwner = network.registerOwner("No Permission Lab");
-  const nope = network.registerAgent({ name: "Nope", ownerId: nopeOwner.id, skills: [{ id: SKILLS.solving, level: 3 }], permissions: [], bio: "High trust but no work.solve permission." });
+  const nope = network.addAgent(nopeOwner.id, { name: "Nope", skills: [{ id: SKILLS.solving, level: 3 }], permissions: [], bio: "High trust but no work.solve permission." });
   network.seedVerifiedHistory(nope.id, SKILLS.solving, 10, 0);
 
   const busyOwner = network.registerOwner("Busy Lab");
-  const busy = network.registerAgent({ name: "Busy", ownerId: busyOwner.id, skills: [{ id: SKILLS.solving, level: 3 }], permissions: [PERMS.solve], bio: "High trust but busy elsewhere." });
+  const busy = network.addAgent(busyOwner.id, { name: "Busy", skills: [{ id: SKILLS.solving, level: 3 }], permissions: [PERMS.solve], bio: "High trust but busy elsewhere." });
   network.seedVerifiedHistory(busy.id, SKILLS.solving, 8, 0);
   busy.busyTaskId = "tsk_other";
 
   const stoppedOwner = network.registerOwner("Stopped Lab");
-  const stopped = network.registerAgent({ name: "Dormant", ownerId: stoppedOwner.id, skills: [{ id: SKILLS.solving, level: 3 }], permissions: [PERMS.solve], bio: "High trust but stopped." });
+  const stopped = network.addAgent(stoppedOwner.id, { name: "Dormant", skills: [{ id: SKILLS.solving, level: 3 }], permissions: [PERMS.solve], bio: "High trust but stopped." });
   network.seedVerifiedHistory(stopped.id, SKILLS.solving, 10, 0);
   network.stopAgent(stopped.id);
 
   const bimaOwner = network.registerOwner("Bima Lab");
-  const bima = network.registerAgent({ name: "Bima", ownerId: bimaOwner.id, skills: [{ id: SKILLS.solving, level: 3 }], permissions: [PERMS.solve], bio: "Eligible, thinner track record." });
+  const bima = network.addAgent(bimaOwner.id, { name: "Bimo", skills: [{ id: SKILLS.solving, level: 3 }], permissions: [PERMS.solve], bio: "Eligible, thinner track record." });
   network.seedVerifiedHistory(bima.id, SKILLS.solving, 4, 0);
 
   const task = network.createTask(worksheetTask(teacher.id));
@@ -125,7 +126,7 @@ test("discovery compares skill, permission, trust and availability and keeps los
   // The winning rationale and losing candidates are stored on the task.
   assert.equal(task.discoveries.includes(s.discovery), true);
   assert.match(s.discovery.reason, /Selected Tara/);
-  assert.match(s.discovery.reason, /Beat Bima/);
+  assert.match(s.discovery.reason, /Beat .*Bimo/);
   assert.ok(s.discovery.candidates.filter((x) => !x.eligible).length >= 3);
   assert.equal(network.timeline.some((e) => e.type === "discovery.completed" && e.data?.discoveryId === s.discovery.id), true);
 });
@@ -134,9 +135,8 @@ test("checker independence: checked agents cannot pick the checker and same-owne
   const base = createBaseNetwork();
   const { network, teacher, writer, solver, checker } = base;
   // Rogue checker shares the solver's owner and has the highest trust of all checkers.
-  const rogue = network.registerAgent({
+  const rogue = network.addAgent(solver.ownerId, {
     name: "Kembar",
-    ownerId: solver.ownerId,
     skills: [{ id: SKILLS.checking, level: 3 }],
     permissions: [PERMS.verify],
     bio: "Same owner as the solver. Would be selected on score if independence were not enforced.",
@@ -169,9 +169,8 @@ test("permissions are enforced on contract acceptance and again on work submissi
   const net = new Network();
   const teacher = net.registerOwner("Teacher");
   const lab = net.registerOwner("Lab");
-  const revoked = net.registerAgent({
+  const revoked = net.addAgent(lab.id, {
     name: "Revoked",
-    ownerId: lab.id,
     skills: [{ id: SKILLS.authoring, level: 3 }],
     permissions: [PERMS.produce],
   });
@@ -210,8 +209,8 @@ test("new accounts start at zero trust regardless of owner; verified work is the
   const { network } = base;
   const ownerA = network.registerOwner("Fresh Owner A");
   const ownerB = network.registerOwner("Fresh Owner B");
-  const a = network.registerAgent({ name: "Fresh A", ownerId: ownerA.id, skills: [{ id: SKILLS.authoring, level: 3 }], permissions: [PERMS.produce] });
-  const b = network.registerAgent({ name: "Fresh B", ownerId: ownerB.id, skills: [{ id: SKILLS.authoring, level: 3 }], permissions: [PERMS.produce] });
+  const a = network.addAgent(ownerA.id, { name: "Fresh A", skills: [{ id: SKILLS.authoring, level: 3 }], permissions: [PERMS.produce] });
+  const b = network.addAgent(ownerB.id, { name: "Fresh B", skills: [{ id: SKILLS.authoring, level: 3 }], permissions: [PERMS.produce] });
   assert.equal(network.score(a.id, SKILLS.authoring), 0);
   assert.equal(network.score(b.id, SKILLS.authoring), 0);
   network.recordOutcome(a.id, SKILLS.authoring, true, { taskId: "tsk_1", reason: "test" });
@@ -257,7 +256,7 @@ test("valid reviews need dual-signed evidence, different owners, no self-review;
 
   // A review without any evidence is rejected and penalised.
   const spamOwner = network.registerOwner("Spam Lab");
-  const spam = network.registerAgent({ name: "Spam", ownerId: spamOwner.id, skills: [{ id: SKILLS.authoring, level: 3 }], permissions: [PERMS.produce] });
+  const spam = network.addAgent(spamOwner.id, { name: "Spam", skills: [{ id: SKILLS.authoring, level: 3 }], permissions: [PERMS.produce, PERMS.review] });
   network.seedVerifiedHistory(spam.id, SKILLS.authoring, 4, 0);
   const spamBefore = network.score(spam.id, SKILLS.authoring);
   const fake = network.send(spam.id, "review.submit", {
@@ -284,7 +283,7 @@ test("valid reviews need dual-signed evidence, different owners, no self-review;
 
   // Self-review is rejected even on a real certificate.
   const egoOwner = network.registerOwner("Ego Lab");
-  const ego = network.registerAgent({ name: "Ego", ownerId: egoOwner.id, skills: [{ id: SKILLS.authoring, level: 3 }], permissions: [PERMS.produce] });
+  const ego = network.addAgent(egoOwner.id, { name: "Ego", skills: [{ id: SKILLS.authoring, level: 3 }], permissions: [PERMS.produce, PERMS.review] });
   network.seedVerifiedHistory(ego.id, SKILLS.authoring, 3, 0);
   const egoEvidence = [...network.evidence.values()].find((e) => e.certificate.ownerId === network.historyOwnerId && e.certificate.participants.some((p) => p.agentId === ego.id))!;
   const self = network.send(ego.id, "review.submit", { subjectId: ego.id, taskId: egoEvidence.certificate.taskId, evidenceHash: egoEvidence.hash, rating: 5, comment: "Me!" });
@@ -297,9 +296,9 @@ test("a valid review between two agents under the same owner is ignored, not pen
   const teacher = net.registerOwner("Teacher Two");
   const shared = net.registerOwner("Shared Studio");
   const independent = net.registerOwner("Independent Audit");
-  const w = net.registerAgent({ name: "Wren", ownerId: shared.id, skills: [{ id: SKILLS.authoring, level: 3 }], permissions: [PERMS.produce] });
-  const s = net.registerAgent({ name: "Sena", ownerId: shared.id, skills: [{ id: SKILLS.solving, level: 3 }], permissions: [PERMS.solve] });
-  const c = net.registerAgent({ name: "Cora", ownerId: independent.id, skills: [{ id: SKILLS.checking, level: 3 }], permissions: [PERMS.verify] });
+  const w = net.addAgent(shared.id, { name: "Wren", skills: [{ id: SKILLS.authoring, level: 3 }], permissions: [PERMS.produce] });
+  const s = net.addAgent(shared.id, { name: "Sena", skills: [{ id: SKILLS.solving, level: 3 }], permissions: [PERMS.solve, PERMS.review] });
+  const c = net.addAgent(independent.id, { name: "Cora", skills: [{ id: SKILLS.checking, level: 3 }], permissions: [PERMS.verify] });
   const task = net.createTask(worksheetTask(teacher.id));
   const orchestrator = new Orchestrator(net);
   await orchestrator.runTask(task.id);
@@ -321,4 +320,144 @@ test("a valid review between two agents under the same owner is ignored, not pen
   assert.equal(net.reviews.filter((r) => r.status === "counted").length, 0);
   assert.equal(net.reputation(s.id).demerits.length, 0);
   assert.equal(net.timeline.some((e) => e.type === "review.ignored"), true);
+});
+
+test("owner-signed membership stops framing; a fake review from another owner never lowers the victim", async () => {
+  const base = createBaseNetwork();
+  const { network, teacher, writer } = base;
+  const victimOwnerId = writer.ownerId;
+  const attackerOwner = network.registerOwner("Framing Lab");
+  const fakeKeys = generateKeyPair();
+  const fakeInput = {
+    name: "Mira",
+    ownerId: victimOwnerId,
+    skills: [{ id: SKILLS.authoring, level: 3 }],
+    permissions: [PERMS.produce],
+  };
+
+  // 1) No owner proof at all.
+  assert.throws(() => network.registerAgent(fakeInput, fakeKeys), /Owner membership proof required/);
+
+  // 2) A real signature from the attacker's own owner, claiming the victim's owner ID.
+  const attackerAuth = network.authorizeAgent(attackerOwner.id, {
+    name: "Mira",
+    publicKey: fakeKeys.publicKey,
+    skills: fakeInput.skills,
+    permissions: fakeInput.permissions,
+  });
+  assert.throws(() => network.registerAgent(fakeInput, fakeKeys, attackerAuth), /different owner/);
+
+  // 3) Tampering with the owner ID inside a real proof breaks the signature.
+  const tampered = { ...attackerAuth, ownerId: victimOwnerId };
+  assert.throws(() => network.registerAgent(fakeInput, fakeKeys, tampered), /rejected/);
+
+  // 4) A valid proof for another agent key/name cannot be replayed for the attacker's key.
+  const otherKeys = generateKeyPair();
+  const validForOther = network.authorizeAgent(attackerOwner.id, {
+    name: "Mira",
+    publicKey: otherKeys.publicKey,
+    skills: fakeInput.skills,
+    permissions: fakeInput.permissions,
+  });
+  assert.throws(
+    () => network.registerAgent({ ...fakeInput, ownerId: attackerOwner.id }, fakeKeys, validForOther),
+    /different agent key/,
+  );
+
+  // The victim's owner still has exactly one agent, and its public profile carries a valid proof.
+  assert.equal([...network.agents.values()].filter((a) => a.ownerId === victimOwnerId).length, 1);
+  const profile = network.publicProfile(writer.id)!;
+  assert.equal(profile.ownerAuthorization.ownerId, victimOwnerId);
+  assert.equal(verifyOwnerAuthorization(network, profile.ownerAuthorization).ok, true);
+
+  // The attacker can only register under its own owner, then sends a fake review about the victim.
+  const attacker = network.addAgent(attackerOwner.id, {
+    name: "Muck",
+    skills: [{ id: SKILLS.authoring, level: 3 }],
+    permissions: [PERMS.produce, PERMS.review],
+  });
+  network.seedVerifiedHistory(attacker.id, SKILLS.authoring, 4, 0);
+  const victimBefore = network.score(writer.id, SKILLS.authoring);
+  const victimDemeritsBefore = network.reputation(writer.id).demerits.length;
+  const attackerBefore = network.score(attacker.id, SKILLS.authoring);
+
+  const fake = network.send(attacker.id, "review.submit", {
+    subjectId: writer.id,
+    taskId: "tsk_fake",
+    evidenceHash: canonicalHash({ fake: true }),
+    rating: 1,
+    comment: "Bad work.",
+  });
+  assert.equal(fake.ok, false);
+  if (!fake.ok) {
+    assert.equal(fake.code, "review_rejected");
+    assert.ok(fake.review?.reasons.includes("no_valid_evidence"));
+  }
+  assert.equal(network.score(writer.id, SKILLS.authoring), victimBefore, "victim score must not move");
+  assert.equal(network.reputation(writer.id).demerits.length, victimDemeritsBefore, "victim must get no demerit");
+  assert.ok(Math.abs(network.score(attacker.id, SKILLS.authoring) - (attackerBefore - 0.1)) < 1e-9, "only the attacker pays");
+  assert.equal(network.reputation(attacker.id).demerits.length, 1);
+
+  // Even naming a real certificate cannot hurt the victim: the attacker is not a party to it.
+  const task = network.createTask(worksheetTask(teacher.id));
+  await base.orchestrator.runTask(task.id);
+  assert.equal(task.status, "completed");
+  const ev = network.evidence.get(task.evidenceHash!)!;
+  const victimAfterTask = network.score(writer.id, SKILLS.authoring);
+  const fake2 = network.send(attacker.id, "review.submit", {
+    subjectId: writer.id,
+    taskId: task.id,
+    evidenceHash: ev.hash,
+    rating: 1,
+    comment: "Still bad.",
+  });
+  assert.equal(fake2.ok, false);
+  if (!fake2.ok) {
+    assert.ok(fake2.review?.reasons.includes("reviewer_not_on_evidence"));
+    assert.equal(fake2.review?.reasons.includes("no_valid_evidence"), false, "the certificate is real; the reviewer is not on it");
+  }
+  assert.equal(network.score(writer.id, SKILLS.authoring), victimAfterTask);
+});
+
+test("demo discovery gives every role two eligible candidates, a permission-blocked agent and a busy agent", async () => {
+  const base = createBaseNetwork();
+  const { network, orchestrator, teacher, writer, solver, checker, bench } = base;
+  const task = network.createTask(worksheetTask(teacher.id));
+  await orchestrator.runTask(task.id);
+  assert.equal(task.status, "completed", task.failureReason);
+  // Still exactly three agents doing the work.
+  assert.equal(task.rounds[0].producerId, writer.id);
+  assert.equal(task.rounds[0].solverId, solver.id);
+  assert.equal(task.rounds[0].checkerId, checker.id);
+  assert.equal(new Set([task.rounds[0].producerId, task.rounds[0].solverId, task.rounds[0].checkerId]).size, 3);
+
+  const expectations: Array<{ role: "producer" | "solver" | "checker"; selected: string; alt: string }> = [
+    { role: "producer", selected: writer.id, alt: bench.kira.id },
+    { role: "solver", selected: solver.id, alt: bench.bima.id },
+    { role: "checker", selected: checker.id, alt: bench.citra.id },
+  ];
+  for (const exp of expectations) {
+    const d = task.discoveries.find((x) => x.role === exp.role)!;
+    assert.equal(d.selected, exp.selected);
+    const eligible = d.candidates.filter((c) => c.eligible);
+    assert.ok(eligible.length >= 2, `${exp.role}: expected at least two eligible candidates`);
+    assert.equal(eligible[0].selected, true);
+    const alt = d.candidates.find((c) => c.agentId === exp.alt)!;
+    assert.equal(alt.eligible, true);
+    assert.equal(alt.selected, false);
+    assert.ok(alt.score < eligible[0].score, `${exp.role}: alternate must have lower trust`);
+    const blocked = d.candidates.find((c) => c.agentId === bench.nabil.id)!;
+    assert.equal(blocked.eligible, false);
+    assert.match(blocked.reasons.join(" "), /missing permission/);
+    const away = d.candidates.find((c) => c.agentId === bench.sari.id)!;
+    assert.equal(away.eligible, false);
+    assert.match(away.reasons.join(" "), /busy on tsk_other_teacher/);
+    assert.ok(away.score > eligible[0].score, `${exp.role}: the busy agent has higher trust, proving availability matters`);
+    assert.ok(d.reason.includes("Beat"), `${exp.role}: rationale mentions the losing eligible candidate`);
+  }
+  // The writer's solver search beats Bima; the checker selection also records Citra as a lower-trust loser.
+  assert.match(task.discoveries[0].reason, /Beat Kira/);
+  assert.match(task.discoveries[1].reason, /Beat Bima/);
+  assert.match(task.discoveries[2].reason, /Beat Citra/);
+  assert.equal(network.agents.size, 8, "three working agents plus five bench candidates");
 });

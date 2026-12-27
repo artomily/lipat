@@ -1,10 +1,12 @@
 // Reputation is deterministic and lives outside the UI.
-// Main input: independently verified outcomes. Stars never move the score.
+// Main input: credited, independently verified outcomes. Stars never move the score.
+// Inputs may be fractional: credit is bounded by the checker's prior trust and
+// discounted when the same team or task owner repeats.
 const Z = 1.28; // one-sided ~80% Wilson lower bound
 export const DEMERIT_POINTS = 0.1;
 export const MAX_PENALTY = 0.5;
 
-/** Wilson lower bound in [0, 1]. Zero outcomes => exactly 0. */
+/** Wilson lower bound in [0, 1]. Zero effective outcomes => exactly 0. */
 export function wilsonLowerBound(accepted: number, rejected: number): number {
   const n = accepted + rejected;
   if (n <= 0) return 0;

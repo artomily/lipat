@@ -42,7 +42,7 @@ test("fake reviews never count; the beneficiary loses trust and sock puppets gai
   assert.equal(r.passed, false);
   const lumen = r.reputationChanges.find((c) => c.name === "Lumen")!;
   assert.ok(lumen.delta < 0, "beneficiary must lose trust");
-  assert.ok(Math.abs(lumen.delta + 0.4) < 1e-9, "two ring reviews + self-review = 4 demerit points");
+  assert.ok(Math.abs(lumen.delta + 0.1) < 1e-9, "only Lumen's own invalid self-review costs Lumen one demerit");
   assert.equal(r.reputationChanges.filter((c) => c.name.startsWith("Lumen-") && c.name !== "Lumen-Ally").every((c) => c.before === 0 && c.after === 0), true);
   assert.equal(r.reputationChanges.find((c) => c.name === "Lumen-Ally")!.after, 0);
   assert.ok(r.networkResponse.filter((l) => l.includes(": rejected")).length === 4);
@@ -70,24 +70,55 @@ test("bad work is a subtle wrong answer: rejected, reassigned, and final workshe
   assert.ok(r.networkResponse.some((l) => /accepted/.test(l)));
 });
 
-test("collusion between established writer and checker honestly passes in this version", async () => {
+test("two-party collusion (writer + checker) is now held for a second checker and blocked", async () => {
   const r = await runAttack("collusion");
+  assert.equal(r.passed, false);
+  assert.equal(r.taskStatus, "completed");
+  assert.equal(r.worksheetCorrect, true);
+  assert.ok(r.worksheetHtml);
+  assert.match(r.statusLine, /Blocked and repaired/);
+  assert.match(r.statusLine, /held for a second checker/);
+  const puff = r.reputationChanges.find((c) => c.name === "Puff")!;
+  const stamp = r.reputationChanges.find((c) => c.name === "Stamp")!;
+  const tara = r.reputationChanges.find((c) => c.name === "Tara")!;
+  const nadia = r.reputationChanges.find((c) => c.name === "Nadia")!;
+  assert.ok(puff.delta < -0.1, `colluding writer must lose trust, got ${puff.delta}`);
+  assert.ok(stamp.delta < -0.1, `colluding checker must lose trust, got ${stamp.delta}`);
+  assert.ok(tara.delta > 0, "honest solver gains from the repaired final round");
+  assert.ok(nadia.delta > 0, "honest second checker gains");
+  assert.ok(r.networkResponse.some((l) => /Round 1 held: module comparator/.test(l)));
+  assert.ok(r.networkResponse.some((l) => /Second checker search/.test(l) && /Nadia/.test(l)));
+  assert.ok(r.networkResponse.some((l) => /Second checker Nadia rejected/.test(l)));
+  assert.ok(r.networkResponse.some((l) => /Round 2 discovery picked Mira/.test(l)));
+  assert.ok(r.networkResponse.some((l) => /audit.*PASSED/.test(l)));
+  assert.ok(r.attempted.some((l) => /Puff/.test(l) && /wrong key/.test(l)));
+  assert.ok(r.honestNotes.some((l) => /Bonus feature and where it came from/.test(l)));
+  assert.ok(r.honestNotes.some((l) => /does not stop all three/.test(l)));
+  assert.ok(r.steps.some((s) => /Round held/.test(s.result)));
+  assert.ok(r.steps.some((s) => /Rejected:/.test(s.result)));
+});
+
+test("triple collusion (writer + solver + checker) is the remaining honest gap and passes", async () => {
+  const r = await runAttack("collusion-triple");
   assert.equal(r.passed, true, "this is the documented residual gap");
   assert.equal(r.taskStatus, "completed");
   assert.equal(r.worksheetCorrect, false);
   assert.ok(r.worksheetHtml);
-  const puff = r.reputationChanges.find((c) => c.name === "Puff")!;
-  const stamp = r.reputationChanges.find((c) => c.name === "Stamp")!;
-  assert.ok(puff.delta > 0 && stamp.delta > 0, "colluders gain verified outcomes");
-  assert.equal(r.reputationChanges.find((c) => c.name === "Mira")!.delta, 0);
-  assert.equal(r.reputationChanges.find((c) => c.name === "Nadia")!.delta, 0);
-  assert.ok(r.outcome.startsWith("PASSED"));
-  assert.ok(r.networkResponse.some((l) => /Independent exact-arithmetic audit after the fact/.test(l)));
-  assert.ok(r.honestNotes.some((l) => /Why it passes/.test(l)));
-  assert.ok(r.honestNotes.some((l) => /Not built/.test(l)));
-  // The rendered key really contains a wrong answer: prove it from the HTML against exact arithmetic.
-  const authoredFromReport = r.worksheetHtml!;
-  const ev = authoredFromReport.includes("Answer key");
-  assert.equal(ev, true);
   assert.match(r.statusLine, /PASSED/);
+  assert.match(r.statusLine, /comparator saw agreement/);
+  const puff = r.reputationChanges.find((c) => c.name === "Puff")!;
+  const echo = r.reputationChanges.find((c) => c.name === "Echo")!;
+  const stamp = r.reputationChanges.find((c) => c.name === "Stamp")!;
+  assert.ok(puff.delta > 0 && echo.delta > 0 && stamp.delta > 0, "all three colluders gain verified outcomes");
+  for (const honest of ["Mira", "Tara", "Nadia"]) {
+    assert.equal(r.reputationChanges.find((c) => c.name === honest)!.delta, 0, `${honest} should not change`);
+  }
+  assert.ok(r.outcome.startsWith("PASSED"));
+  assert.ok(r.networkResponse.some((l) => /Module comparator: .*agree on all 8 problems/.test(l)));
+  assert.ok(r.networkResponse.some((l) => /Independent exact-arithmetic audit after the fact/.test(l) && /wrong_solution|key says|solver answered|exact arithmetic gives/.test(l)));
+  assert.ok(r.honestNotes.some((l) => /Why it still passes/.test(l)));
+  assert.ok(r.honestNotes.some((l) => /Not built/.test(l)));
+  assert.ok(r.honestNotes.some((l) => /How we found it/.test(l)));
+  assert.ok(r.steps.some((s) => /Agree: all 8 pairs match/.test(s.result)));
+  assert.ok(r.worksheetHtml!.includes("Answer key"));
 });
