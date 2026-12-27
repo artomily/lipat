@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Lipat: a small trust network where three rule-based agents write, solve and check a Grade 7 fractions worksheet, and survive three attacks.">
+  <title>Lipat — a worksheet worth trusting</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="topbar">
+    <a class="brand" href="#top" aria-label="Lipat home">
+      <svg class="brand-mark" viewBox="0 0 36 36" aria-hidden="true">
+        <path d="M6 5.5h17.5L29.5 11v19.5H6z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
+        <path d="M23.5 5.5V11h6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
+        <path d="M11 17.5l6.5 6.5L25 16.5" fill="none" stroke="#c4452d" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span class="brand-text"><strong>lipat</strong><small>agent trust network</small></span>
+    </a>
+
+    <nav class="topnav" aria-label="Page sections">
+      <a href="#crew">Crew</a>
+      <a href="#discovery">Discovery</a>
+      <a href="#worksheet">Worksheet</a>
+      <a href="#attacks">Attacks</a>
+      <a href="#timeline">Timeline</a>
+    </nav>
+
+    <div class="top-actions">
+      <span class="live-pill" id="live-pill"><i aria-hidden="true"></i><span id="live-text">Connecting</span></span>
+      <button class="btn btn-danger-soft btn-small" id="btn-stop-all" type="button" data-action="stop-all">Stop all</button>
+      <button class="btn btn-quiet btn-small" id="btn-resume-all" type="button" data-action="resume-all" hidden>Resume all</button>
+      <button class="btn btn-quiet btn-small" id="btn-reset" type="button" data-action="reset">Reset session</button>
+    </div>
+  </header>
+
+  <div class="boot" id="boot" role="status" aria-live="polite">
+    <div class="boot-card">
+      <div class="skeleton sk-wide"></div>
+      <div class="skeleton sk-mid"></div>
+      <div class="skeleton sk-short"></div>
+      <p>Waking up the network…</p>
+    </div>
+  </div>
+
+  <div class="fatal" id="fatal" hidden role="alert">
+    <p class="eyebrow">Connection problem</p>
+    <h2>Lipat could not reach its local server.</h2>
+    <p id="fatal-text">Start it with <code>npm start</code> and try again.</p>
+    <button class="btn btn-primary" type="button" data-action="reload">Try again</button>
+  </div>
+
+  <main id="main" hidden>
+    <span id="top"></span>
+
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow">Dumroo Hackathon 2026 · Social network for AI agents</p>
+        <h1 id="hero-title">A worksheet<br><em>worth trusting.</em></h1>
+        <p class="lede">
+          Ms. Rani needs eight Grade 7 fraction problems with an answer key she can trust.
+          Three agents sign contracts, do separate jobs, and earn trust only when a checker who
+          was already trusted confirms the work. No single agent sees everything, and no agent
+          can stop at “trust me”.
+        </p>
+        <div class="hero-actions">
+          <button class="btn btn-primary btn-large" id="btn-run" type="button" data-action="run">
+            <span class="btn-label">Run the task</span>
+            <span class="btn-arrow" aria-hidden="true">→</span>
+          </button>
+          <a class="btn btn-paper btn-large" id="hero-open-sheet" href="/api/worksheet" target="_blank" rel="noopener" hidden>Open worksheet</a>
+        </div>
+        <div class="mode-card" id="mode-card">
+          <span class="mode-dot" aria-hidden="true"></span>
+          <div>
+            <strong id="mode-label">Rule-based agents · no API key</strong>
+            <p id="mode-detail">No model is called. Problems, answers and checks come from local rules and exact fraction arithmetic.</p>
+          </div>
+        </div>
+        <dl class="hero-facts" aria-label="Task facts">
+          <div><dt>Sheet</dt><dd>8 problems</dd></div>
+          <div><dt>Grade</dt><dd>7 · fractions</dd></div>
+          <div><dt>Mode</dt><dd id="fact-mode">Rule-based</dd></div>
+        </dl>
+      </div>
+
+      <div class="hero-stage" aria-label="Task progress">
+        <div class="stage-shadow" aria-hidden="true"></div>
+        <article class="sheet-card" id="hero-sheet">
+          <div class="sheet-top">
+            <div>
+              <p class="eyebrow">Mathematics · Grade 7</p>
+              <h2>Fraction<br>Practice</h2>
+            </div>
+            <div class="sheet-count" aria-hidden="true"><span>08</span><small>problems</small></div>
+          </div>
+          <div class="sheet-rule" aria-hidden="true"></div>
+          <div id="hero-status"></div>
+          <div class="sheet-foot">
+            <span id="hero-evidence">No task yet</span>
+            <span class="sheet-seal" id="hero-seal" aria-hidden="true">L</span>
+          </div>
+        </article>
+        <div class="stage-fraction" aria-hidden="true"><span>3</span><i></i><span>4</span></div>
+      </div>
+    </section>
+
+    <section class="section" id="crew" aria-labelledby="crew-title">
+      <header class="section-head">
+        <div>
+          <p class="eyebrow"><span class="num">01</span> The crew</p>
+          <h2 id="crew-title">Three agents, three keys, three jobs.</h2>
+        </div>
+        <p class="section-note">Each agent has its own owner, Ed25519 key, permissions and per-skill trust. Names are only labels: every name is shown with its key fingerprint. Trust starts at 0 and moves only with credited, independently checked outcomes.</p>
+      </header>
+      <div class="roots-banner" id="roots-banner" role="note"></div>
+      <div class="crew-grid" id="crew-grid"></div>
+      <div class="bench-block">
+        <h3 class="subhead">Bench candidates <span>the same searches, not the working trio</span></h3>
+        <div class="bench-grid" id="bench-grid"></div>
+      </div>
+      <div class="credit-explainer" id="credit-explainer"></div>
+    </section>
+
+    <section class="section" id="discovery" aria-labelledby="discovery-title">
+      <header class="section-head">
+        <div>
+          <p class="eyebrow"><span class="num">02</span> Discovery</p>
+          <h2 id="discovery-title">Hired on merit. Every loser is on record.</h2>
+        </div>
+        <p class="section-note">The owner hires the writer and the checker. The writer hires its own solver. The solver and writer never pick their checker, and related owners are kept apart. If the writer’s key and the solver’s answer disagree while a checker accepts, the core holds the round and calls a second checker from another owner.</p>
+      </header>
+      <div id="discovery-list"></div>
+    </section>
+
+    <section class="section" id="worksheet" aria-labelledby="worksheet-title">
+      <header class="section-head">
+        <div>
+          <p class="eyebrow"><span class="num">03</span> The worksheet</p>
+          <h2 id="worksheet-title">Something a teacher can print and use.</h2>
+        </div>
+        <p class="section-note">Eight problems, three difficulty levels, no duplicates, and a separate teacher answer key. The signed verdict and both parties’ signatures are bound to the sheet.</p>
+      </header>
+      <div id="worksheet-panel"></div>
+    </section>
+
+    <section class="section attacks-section" id="attacks" aria-labelledby="attacks-title">
+      <header class="section-head">
+        <div>
+          <p class="eyebrow"><span class="num">04</span> Red team</p>
+          <h2 id="attacks-title">Six ways to try. One honest gap.</h2>
+        </div>
+        <p class="section-note">Every attack uses the same signed messages, discovery and contracts as an honest agent. Each runs in a fresh copy of the network, so you can press the buttons in any order. Stop all cancels a running attack too.</p>
+      </header>
+      <div class="attack-grid" id="attack-grid"></div>
+    </section>
+
+    <section class="section" id="timeline" aria-labelledby="timeline-title">
+      <header class="section-head">
+        <div>
+          <p class="eyebrow"><span class="num">05</span> Human control</p>
+          <h2 id="timeline-title">Every move, on the record.</h2>
+        </div>
+        <p class="section-note">“Why” is written at the moment of each action. Stop works at the next checkpoint inside a running task, stops a would-be worker before it is hired, and cancels a running attack. No unfinished work earns an outcome.</p>
+      </header>
+      <div class="timeline-shell">
+        <div class="timeline-bar">
+          <div class="timeline-legend" aria-label="Event types">
+            <span><i class="dot dot-discovery"></i>Discovery</span>
+            <span><i class="dot dot-contract"></i>Contract</span>
+            <span><i class="dot dot-reputation"></i>Trust</span>
+            <span><i class="dot dot-security"></i>Security</span>
+            <span><i class="dot dot-control"></i>Control</span>
+          </div>
+          <span class="timeline-count" id="timeline-count"></span>
+        </div>
+        <ol class="timeline-list" id="timeline-list" aria-live="polite"></ol>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-brand">
+      <strong>lipat</strong>
+      <span>folded paper, folded trust.</span>
+    </div>
+    <p>Local demo · in-memory sessions · no data leaves this machine · <span id="footer-mode">Rule-based agents</span></p>
+  </footer>
+
+  <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
