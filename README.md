@@ -32,7 +32,7 @@ Open **http://localhost:4173**. Every visitor gets a fresh, isolated in-memory s
 | Attack 5 — triple collusion (honest gap that still passes) | `npm run attack:collusion-triple` |
 | Attack 6 — trust farming with fresh accounts | `npm run attack:trust-farming` |
 | Run every attack in one go | `npm run attacks` |
-| All tests (64) | `npm test` |
+| All tests (65) | `npm test` |
 | TypeScript check | `npm run typecheck` |
 
 CLI runs write their worksheet (if any) to `out/`, which is git-ignored. The demo prints which agents have **seeded demo history**.
@@ -95,7 +95,7 @@ src/
     fractions.ts          the only file that knows fractions
     index.ts              plugin registry
 public/                   index.html, app.js, styles.css (vanilla, responsive 390–1440+)
-tests/                    64 tests, including fixed QA probe regressions for 4 rounds
+tests/                    65 tests, including fixed QA probe regressions for 4 rounds
 docs/                     screenshots used here
 ```
 
@@ -297,10 +297,10 @@ Notes reported by the attacks themselves:
 
 ## Tests
 
-`npm test` runs **64 tests** in `tests/`:
+`npm test` runs **65 tests** in `tests/`:
 
 - `crypto.test.ts` — key-derived IDs, canonical signatures, tamper detection.
-- `fractions.test.ts` — exact arithmetic, generation for several seeds, public view leaks no key, subtle wrong answers, wrong keys, duplicates, difficulty mix, comparator.
+- `fractions.test.ts` — exact arithmetic, generation for several seeds, a 500-sheet bulk check (every simplification prompt has a common factor > 1, every subtraction is non-negative, 8 unique problems with a 3/3/2 mix), public view leaks no key, subtle wrong answers, wrong keys, duplicates, difficulty mix, comparator.
 - `network.test.ts` — replay/expiry/impersonation basics, discovery comparison and rationale, checker independence, permissions, zero trust for new accounts, reviews and evidence, owner-signed membership and defamation, demo candidate richness.
 - `workflow.test.ts` — full three-agent task, solver never sees answers, stop mid-task, Stop all, stopped agent skipped/resumed.
 - `attacks.test.ts` — all six attack reports, including fake-review honesty, bad-work reassignment and the triple-collusion honest gap.
@@ -316,7 +316,7 @@ Notes reported by the attacks themselves:
   - **N-5** (QA4): snapshot rejects `__proto__`, `constructor`, `prototype` at any depth;
   - **X1/X2/X3** (QA5): three malicious rookies cannot take all roles; only one exploration seat per task, round 1 only, never for checker; malicious shadow checker never rejects/blames/demerits; alternating bad rookies still leave all 12 honest tasks completed with established agents.
 
-Verified by running tests against older commits: the six G1/G2/G3 tests fail on `ebedbec`; the six QA3/QA4 tests (N-1, N-2, two N-3, N-3/N-4, N-5) fail on `a556846`; the three QA5 tests (X1, X2, X3) fail on `f540114`. `tests/probes.test.ts` has 27 tests in total (64 across the suite).
+Verified by running tests against older commits: the six G1/G2/G3 tests fail on `ebedbec`; the six QA3/QA4 tests (N-1, N-2, two N-3, N-3/N-4, N-5) fail on `a556846`; the three QA5 tests (X1, X2, X3) fail on `f540114`. `tests/probes.test.ts` has 27 tests in total (65 across the suite).
 
 ---
 
@@ -340,6 +340,6 @@ Verified by running tests against older commits: the six G1/G2/G3 tests fail on 
 - `out/` is git-ignored; generated worksheets never enter git.
 - Internal notes, QA reports and probes are **not** in this repo; they live in the hackathon working folder outside the repository.
 - No credentials, API keys, private keys or `.env` files are committed. Generated agent/owner keys exist only in memory per process/session.
-- The detailed AI usage log is in [`AI-LOG.md`](AI-LOG.md); the one-page summary is in [`ONE-PAGER.md`](ONE-PAGER.md). A 90-second video script is in [`VIDEO-SCRIPT.md`](VIDEO-SCRIPT.md).
+- **How this was built.** The code, tests, UI and docs were written by an AI coding agent (opencode, DeepSeek V4.1 Flash) under the owner's direction. An AI coordinator agent (Claude) guided the work and a separate AI QA agent tested it independently. The real log, including mistakes and rejected ideas, is in [`AI-LOG.md`](AI-LOG.md); the one-page summary is in [`ONE-PAGER.md`](ONE-PAGER.md) (printable A4: `ONE-PAGER.pdf`). An 80-second video script is in [`VIDEO-SCRIPT.md`](VIDEO-SCRIPT.md).
 
 More screenshots: desktop crew, discovery, worksheet, attacks and timeline, plus mobile views, are in `docs/`.

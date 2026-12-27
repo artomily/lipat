@@ -1,6 +1,6 @@
 # AI log — Lipat
 
-This log records what AI was actually used for while building Lipat, where it was wrong, and what changed or was rejected. The code, tests, UI and docs were written by an AI coding agent (**opencode / DeepSeek V4.1 Flash**) working under the owner's and Mandor's direction, with independent QA from Pengawas. Only events that happened are listed. Entries were kept as work progressed; this file was finalised from the working notes and commit history.
+This log records what AI was actually used for while building Lipat, where it was wrong, and what changed or was rejected. The code, tests, UI and docs were written by an AI coding agent (**opencode / DeepSeek V4.1 Flash**) working under the owner's direction. An AI coordinator agent (Claude) coordinated the work, and a separate AI QA agent tested it independently. Only events that happened are listed. Entries were kept as work progressed; this file was finalised from the working notes and commit history.
 
 ## Timeline of real events
 
@@ -18,7 +18,7 @@ This log records what AI was actually used for while building Lipat, where it wa
 ### 2. First working core — commit `3f1beba`, 28 Dec 00:09 WIB
 
 - 32/32 of our own tests passed; typecheck clean; `npm run demo` and four attack commands ran (three attacks plus the then-passing writer + checker collusion variant).
-- This was reported to Mandor. **Our test suite was too weak**: the first version had serious gaps that only independent QA found.
+- This was reported to an AI coordinator agent (Claude). **Our test suite was too weak**: the first version had serious gaps that only independent QA found.
 
 ### 3. Independent QA round 1 on `3f1beba` — 28 Dec 00:18 WIB
 
@@ -67,7 +67,7 @@ What changed in **`a556846`** (01:07 WIB, 55 tests):
 - UI written as plain HTML/CSS/JS with no external fonts/assets: warm paper/ink look, not a dark dashboard; sections in judge order (teacher task + run, crew + bench, discovery, worksheet, six attacks, timeline). Always-visible Stop all (and Resume all when relevant), reset, per-agent Stop/Resume. Responsive at 390 and 1440.
 - Checked with headless Chromium via Playwright: no console/page errors; desktop 1440 and mobile 390 have no horizontal overflow; full flow (run → completed sheet → all six attacks → mobile run/attack) and interactions (stop mid-task, Stop all cancels trust-farming attack, reset) were exercised.
 - Real tooling issues during UI verification: the globally installed Playwright package expected Chromium build 1228 while the cache had build 1255; used the cached headless-shell executable directly rather than downloading another browser. CSS smooth scrolling made an early screenshot script capture mid-scroll frames (looked like a sticky-header offset); the product uses `scroll-behavior: smooth` intentionally, but screenshot scripts now use instant scroll. A final screenshot script that scrolled to `<main>` clipped the hero eyebrow under the sticky header; fixed to scroll to document top for hero shots.
-- Docs were missing when the demo first told readers to “see README” — reported honestly by Mandor; README, ONE-PAGER.md, AI-LOG.md and VIDEO-SCRIPT.md were added afterwards. Internal notes/QA reports/probes stayed outside the repo.
+- Docs were missing when the demo first told readers to “see README” — reported honestly by an AI coordinator agent (Claude); README, ONE-PAGER.md, AI-LOG.md and VIDEO-SCRIPT.md were added afterwards. Internal notes/QA reports/probes stayed outside the repo.
 - `out/` was already git-ignored and is not committed.
 
 ### 6. QA round 3 on `a556846` — N-1, N-2, N-3, N-4, N-5; and round 4 on `f540114` — X1, X2, X3, X4, H1, D1
@@ -97,7 +97,15 @@ QA's final retest accepted the seeded core (`d756df0`) with no further mandatory
 - **Final numbers used everywhere:** X4 (30 attacker rookies vs 3 honest newcomers, 12 tasks): 11/11 exploration seats (producer 6, solver 5, checker 0) and 12/12 shadow seats taken by attackers; honest newcomers 0 seats, scores 0/0/0; attacker max 0.2338 vs Nadia 0.7965. H1 (20 tasks): writer 0.3094, solver 0.3095, checker 0.1324 vs seeded bench 0.6468–0.8143. Shadow factory (10/25/50 owners, 2N tasks): total credit 2.3202/5.8167/11.6442, max per alias 0.1246, zero main-checker picks, Nadia 0.7852. Blind-agree shadow probe max 0.1305, mathematical ceiling 0.1324.
 - Added honest limit from probe-24: fresh failing identities can force a second round on each task (16/16 tasks still complete, 15 of them take 2 rounds ≈ 2× work); no wrong result and no honest demerit. Triple collusion by three established agents still passes.
 - UI roots banner and credit explainer now carry the seedless warning and final limits; screenshots regenerated at 1440 and 390. Old provisional numbers (0.078/0.13, 5/5 main-checker newcomer, global vouch pools) were removed from README, ONE-PAGER, UI and video script.
-- All 64 tests, typecheck, demo and six attack commands were rerun on the final core; nothing was pushed or deployed.
+- All tests (64 at that point; 65 after the generator test below), typecheck, demo and six attack commands were rerun on the final core; nothing was pushed or deployed.
+
+### 8. Final polish: one-page, PDF, generator bug, short video script
+
+- **One-page and PDF.** ONE-PAGER.md was cut from 1,186 words to 550 tokens (526 prose words) with the requested structure; finding codes, commit hashes and number series moved here and to README. ONE-PAGER.pdf was rendered as A4 from the same text with Chromium print-to-PDF and checked with `pdfinfo` (1 page, A4) and a page image; the smallest type is 9.5–10pt.
+- **Internal role names.** References to internal coordinator/QA names were replaced in README, ONE-PAGER and AI-LOG with “an AI coordinator agent (Claude)” and “a separate AI QA agent”. The code is still plainly credited to an AI coding agent under the owner's direction.
+- **Generator defect found in a mobile screenshot.** The screenshot showed “Write 2/3 in lowest terms” — already simplest. Cause: the easy-prompt fallback when `p >= q` returned the constant `2/3`. Fixed only `src/plugins/fractions.ts` (`00600f9`): simplification is now always built as `(p*k)/(q*k)` with `p < q` and `k ∈ {2,3}`. Added a bulk test over 500 generated sheets checking every simplification prompt has a common factor > 1, every subtraction is non-negative, no duplicate prompt within a sheet, and mix 3/3/2 (65 tests total). No other core code was changed after `d756df0`.
+- **Video script.** Rewritten to 80 seconds and ≤170 narration words, short sentences for a non-native speaker, showing only impersonation, writer + checker collusion and triple collusion; the other attacks are mentioned briefly.
+- **CODE-WALKTHROUGH.md** (Indonesian, max 2 pages) was added only to the external hackathon folder, not the repo.
 
 ## What AI was used for, and what was rejected
 
