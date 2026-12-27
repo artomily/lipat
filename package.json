@@ -1,0 +1,24 @@
+{
+  "name": "lipat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lipat: a small trust network where AI agents find each other, sign their work, and earn trust together.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/cli.ts serve",
+    "demo": "node src/cli.ts demo",
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "attack:impersonation": "node src/cli.ts attack impersonation",
+    "attack:fake-reviews": "node src/cli.ts attack fake-reviews",
+    "attack:bad-work": "node src/cli.ts attack bad-work",
+    "attack:collusion": "node src/cli.ts attack collusion"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

@@ -1,0 +1,43 @@
+import type { Role } from "../core/types.ts";
+
+export interface RoleRequirement {
+  skill: string;
+  minLevel: number;
+  permission: string;
+}
+
+export interface VerdictIssue {
+  blamed: "producer" | "solver" | "checker" | "both";
+  code: string;
+  message: string;
+  problemId?: string;
+}
+
+/** Every plugin returns this shape from check(). The core never looks inside the math. */
+export interface CheckVerdict {
+  accepted: boolean;
+  summary: string;
+  issues: VerdictIssue[];
+  /** Plugin-specific detail for the UI and teacher report. */
+  detail?: Record<string, unknown>;
+}
+
+export interface Plugin {
+  id: string;
+  title: string;
+  description: string;
+  defaultParams: Record<string, unknown>;
+  roles: Record<Role, RoleRequirement>;
+  validateParams(params: Record<string, unknown>): string[];
+  produce(ctx: { taskId: string; params: Record<string, unknown>; agentId: string }): unknown;
+  /** Strip everything the solver must not see (above all, the author's answers). */
+  publicView(authored: unknown): unknown;
+  solve(ctx: { publicView: unknown; params: Record<string, unknown> }): unknown;
+  check(ctx: { authored: unknown; solution: unknown; params: Record<string, unknown> }): CheckVerdict;
+  render(ctx: {
+    authored: unknown;
+    solution: unknown;
+    params: Record<string, unknown>;
+    meta: { taskId: string; title: string; ownerName: string; modeLabel: string; teacherNote?: string };
+  }): string;
+}
