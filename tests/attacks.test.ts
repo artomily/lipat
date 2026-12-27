@@ -49,6 +49,32 @@ test("fake reviews never count; the beneficiary loses trust and sock puppets gai
   assert.ok(r.networkResponse.some((l) => l.includes("no_valid_evidence")));
   assert.ok(r.networkResponse.some((l) => l.includes("self_review")));
   assert.ok(r.networkResponse.some((l) => l.includes("Reviews counted: 0")));
+  assert.match(r.outcome, /invalid self-review/);
+  assert.ok(r.honestNotes.some((l) => /Only the signer of an invalid review is penalised/.test(l)));
+  assert.ok(r.honestNotes.some((l) => /cannot be used to defame/.test(l)));
+});
+
+test("trust farming is blocked: ten ring tasks add zero credit, then the honest roots win again", async () => {
+  const r = await runAttack("trust-farming");
+  assert.equal(r.passed, false);
+  assert.match(r.statusLine, /^Blocked/);
+  assert.match(r.statusLine, /10\/10 ring tasks completed/);
+  assert.match(r.statusLine, /ring credit 0\.000/);
+  for (const name of ["Ring 1", "Ring 2", "Ring 3"]) {
+    const c = r.reputationChanges.find((x) => x.name === name)!;
+    assert.equal(c.before, 0);
+    assert.equal(c.after, 0);
+    assert.equal(c.delta, 0);
+  }
+  const mira = r.reputationChanges.find((c) => c.name === "Mira")!;
+  const tara = r.reputationChanges.find((c) => c.name === "Tara")!;
+  const nadia = r.reputationChanges.find((c) => c.name === "Nadia")!;
+  assert.ok(mira.delta > 0 && tara.delta > 0 && nadia.delta > 0, "honest roots gain after being released");
+  assert.equal(r.worksheetCorrect, true);
+  assert.ok(r.worksheetHtml);
+  assert.ok(r.networkResponse.some((l) => /raw history 10\/0 with credit 0\.000/.test(l)));
+  assert.ok(r.honestNotes.some((l) => /Trust is not a count of completed tasks/.test(l)));
+  assert.ok(r.honestNotes.some((l) => /depends on the seeded trusted agents/.test(l)));
 });
 
 test("bad work is a subtle wrong answer: rejected, reassigned, and final worksheet is correct", async () => {

@@ -1,24 +1,33 @@
 // Generic task workflow: discover → sign contract → submit work → independent check.
-// Extra core rules (still domain-agnostic):
-//  1. Module comparator: if producer and solver results disagree while a checker
-//     accepts, the round is held and a second checker from another owner decides.
-//  2. Trust-bounded credit: work earns credit only when the deciding checker had
-//     trust BEFORE the task; credit is bounded by that trust and shrinks when the
-//     same team or task giver repeats. Zero-trust checkers get no credit alone.
-//  3. Apprenticeship: a zero-trust checker may co-check with a trusted checker
-//     when both decisions match; its credit is bounded by the mentor's trust.
-// Core never does math and never reads inside an artifact.
+// Core rules (all domain-agnostic; the core never does math or reads inside artifacts):
+//  1. Hold rule: module comparator says producer and solver disagree while a checker
+//     accepts → hold the round and call a second checker from another owner.
+//  2. Trust-bounded credit: credit = checker prior trust × team discount × same-task-
+//     giver discount × worker-history discount. A zero-trust checker gives zero credit.
+//     First-time workers are capped by their checker owner's vouch budget.
+//  3. Apprenticeship: a zero-trust checker may co-check with a trusted checker and
+//     agree. Trainee credit is small and capped per trainee owner and checker owner.
+//  4. Fault isolation: writer/solver/checker errors become a rejected round and a retry;
+//     trainee errors never stop the task and bar that trainee from future co-checks.
 import { makeTeacherNote, modeFromEnv } from "../ai.ts";
 import { canonicalHash, signObject } from "./crypto.ts";
 import { findTraineeChecker } from "./discovery.ts";
+import { isThenable } from "./plain.ts";
 import { Network, PolicyError, StopError, TaskFailure } from "./network.ts";
-import { commitCreditUse, previewCredit } from "./reviews.ts";
+import {
+  CHECKER_OWNER_VOUCH_CAP,
+  TRAINEE_CREDIT_FACTOR,
+  TRAINEE_OWNER_CREDIT_CAP,
+  commitCreditUse,
+  previewCredit,
+} from "./reviews.ts";
 import { getPlugin } from "../plugins/index.ts";
 import type { CheckVerdict, ComparatorResult, Plugin } from "../plugins/types.ts";
 import type {
   AgentRecord,
   EvidenceCertificate,
   OfferRecord,
+  Role,
   RoundRecord,
   SkillTrust,
   SubmissionRecord,
@@ -51,6 +60,24 @@ interface TraineeRun {
   mentorTrustBefore: number;
 }
 
+class RoleFault extends Error {
+  role: Role;
+  agent: AgentRecord;
+  offer: OfferRecord;
+  round: number;
+  reason: string;
+
+  constructor(role: Role, agent: AgentRecord, offer: OfferRecord, round: number, reason: string) {
+    super(reason);
+    this.name = "RoleFault";
+    this.role = role;
+    this.agent = agent;
+    this.offer = offer;
+    this.round = round;
+    this.reason = reason;
+  }
+}
+
 function validVerdict(v: unknown): v is CheckVerdict {
   if (!v || typeof v !== "object") return false;
   const r = v as Record<string, unknown>;
@@ -61,6 +88,14 @@ function validComparator(v: unknown): v is ComparatorResult {
   if (!v || typeof v !== "object") return false;
   const r = v as Record<string, unknown>;
   return typeof r.agree === "boolean" && typeof r.summary === "string";
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function capLabel(role: Role): string {
+  return role === "producer" ? "Writer" : role === "solver" ? "Solver" : "Checker";
 }
 
 export class Orchestrator {
@@ -107,233 +142,250 @@ export class Orchestrator {
         const roundRec: RoundRecord = { round };
         task.rounds.push(roundRec);
 
-        // ------------------------------------------------------- producer
-        await net.checkpoint(task, "producer.search");
-        const pPick = net.assignRole({ taskId: task.id, round, role: "producer", requestedBy: task.ownerId, exclude: [...failedProducers] });
-        if (!pPick.offer) throw new TaskFailure(`No eligible producer: ${pPick.discovery.reason}`);
-        const pOffer = pPick.offer;
-        const producer = net.agents.get(pOffer.agentId)!;
-        roundRec.producerId = producer.id;
+        try {
+          // ------------------------------------------------------- producer
+          await net.checkpoint(task, "producer.search");
+          const pPick = net.assignRole({ taskId: task.id, round, role: "producer", requestedBy: task.ownerId, exclude: [...failedProducers] });
+          if (!pPick.offer) throw new TaskFailure(`No eligible producer: ${pPick.discovery.reason}`);
+          const pOffer = pPick.offer;
+          const producer = net.agents.get(pOffer.agentId)!;
+          roundRec.producerId = producer.id;
 
-        await net.checkpoint(task, "producer.contract");
-        this.accept(producer, pOffer);
+          await net.checkpoint(task, "producer.contract");
+          this.roleStep("producer", producer, pOffer, round, () => this.accept(producer, pOffer));
 
-        await net.checkpoint(task, "producer.work");
-        const authored = this.callBehavior(
-          producer,
-          () => plugin.produce({ taskId: task.id, params: task.params, agentId: producer.id }),
-          (honest) => producer.behavior?.produce?.({ taskId: task.id, params: task.params, agentId: producer.id, honest }),
-        );
-        const pSub = this.submit(producer, pOffer, { artifact: authored });
-
-        // --------------------------------------------------------- solver
-        await net.checkpoint(task, "solver.search");
-        const sPick = net.assignRole({ taskId: task.id, round, role: "solver", requestedBy: producer.id, exclude: [...failedSolvers] });
-        if (!sPick.offer) throw new TaskFailure(`No eligible solver: ${sPick.discovery.reason}`);
-        const sOffer = sPick.offer;
-        const solver = net.agents.get(sOffer.agentId)!;
-        roundRec.solverId = solver.id;
-
-        await net.checkpoint(task, "solver.contract");
-        this.accept(solver, sOffer);
-
-        await net.checkpoint(task, "solver.work");
-        // The solver only ever receives the public view. Answers stay with the producer and checker.
-        const publicView = plugin.publicView(authored);
-        const solution = this.callBehavior(
-          solver,
-          () => plugin.solve({ publicView, params: task.params }),
-          (honest) => solver.behavior?.solve?.({ taskId: task.id, params: task.params, publicView, agentId: solver.id, honest }),
-        );
-        const sSub = this.submit(solver, sOffer, { artifact: solution });
-
-        // Module comparator: do producer and solver say the same thing? Core reads only `agree`.
-        const comparator = plugin.compare({ authored, solution, params: task.params });
-        if (!validComparator(comparator)) throw new TaskFailure("Task module returned a malformed comparator result.");
-        roundRec.comparator = comparator;
-
-        // ------------------------------------------- first checker
-        await net.checkpoint(task, "checker.search");
-        const cPick = net.assignRole({
-          taskId: task.id,
-          round,
-          role: "checker",
-          requestedBy: task.ownerId,
-          exclude: [...failedCheckers],
-        });
-        if (!cPick.offer) throw new TaskFailure(`No eligible checker: ${cPick.discovery.reason}`);
-        const cOffer = cPick.offer;
-        const checker = net.agents.get(cOffer.agentId)!;
-        roundRec.checkerId = checker.id;
-        const checkerSkill = plugin.roles.checker.skill;
-        const firstCheckerTrustBefore = net.score(checker.id, checkerSkill);
-
-        await net.checkpoint(task, "checker.contract");
-        this.accept(checker, cOffer);
-
-        await net.checkpoint(task, "checker.work");
-        const verdict = this.askChecker(plugin, checker, task, authored, solution);
-        const cSub = this.submit(checker, cOffer, { artifact: verdict });
-        const firstVerdict = this.signedVerdict(cSub);
-        roundRec.verdict = firstVerdict;
-        roundRec.summary = firstVerdict.summary;
-        net.log(
-          "check.completed",
-          { id: checker.id, name: checker.name },
-          `Checker ${checker.name} ${firstVerdict.accepted ? "accepted" : "rejected"} round ${round}: ${firstVerdict.summary}`,
-          firstVerdict.accepted
-            ? "The signed verdict says all problems and answers are correct, unique and at the requested difficulty."
-            : "The signed verdict lists problems to fix. Fault is assigned from the verdict issues; failed agents are replaced and try again.",
-          task.id,
-          { round, checkerId: checker.id, accepted: firstVerdict.accepted, issues: firstVerdict.issues },
-        );
-
-        // --------------------------------- comparator and hold rule
-        const firstCheckerRun: CheckerRun = { agent: checker, offer: cOffer, sub: cSub, verdict: firstVerdict, trustBefore: firstCheckerTrustBefore };
-        let decidingChecker: CheckerRun = firstCheckerRun;
-        let secondCheckerRun: CheckerRun | undefined;
-        let traineeRun: TraineeRun | undefined;
-
-        if (firstVerdict.accepted && comparator.agree) {
-          net.log(
-            "comparator.agreed",
-            { name: "Network" },
-            `Module comparator agrees: ${comparator.summary}`,
-            "A cheap consistency cross-check. It does not prove correctness; the independent checker still decides that.",
-            task.id,
-            { round, agree: true, summary: comparator.summary },
+          await net.checkpoint(task, "producer.work");
+          const authored = this.roleStep("producer", producer, pOffer, round, () =>
+            this.callBehavior(
+              producer,
+              () => plugin.produce({ taskId: task.id, params: task.params, agentId: producer.id }),
+              (honest) => producer.behavior?.produce?.({ taskId: task.id, params: task.params, agentId: producer.id, honest }),
+            ),
           );
-        } else if (!firstVerdict.accepted && !comparator.agree) {
-          net.log(
-            "comparator.disagreed",
-            { name: "Network" },
-            `Module comparator found a difference: ${comparator.summary}`,
-            "Because the checker rejected the round, normal fault handling continues. A second checker is only called when a checker accepts results that the comparator says disagree.",
-            task.id,
-            { round, agree: false, summary: comparator.summary },
-          );
-        }
+          const pSub = this.roleStep("producer", producer, pOffer, round, () => this.submit(producer, pOffer, { artifact: authored }));
+          // Every later step reads the frozen plain snapshot stored at the signing boundary, never the caller's live object.
+          const signedAuthored = pSub.artifact;
 
-        if (firstVerdict.accepted && !comparator.agree) {
-          // CORE RULE 1: hold the round, call a second checker from another owner.
-          roundRec.held = true;
-          net.log(
-            "task.held",
-            { name: "Network" },
-            `Round ${round} held: the module comparator says producer and solver differ, but ${checker.name} accepted. Calling a second checker from another owner.`,
-            `Core rule: when producer and solver results disagree while a checker accepts, the round is held for a second independent checker. Comparator: ${comparator.summary}`,
-            task.id,
-            { round, firstCheckerId: checker.id, comparator: { agree: false, summary: comparator.summary } },
-          );
+          // --------------------------------------------------------- solver
+          await net.checkpoint(task, "solver.search");
+          const sPick = net.assignRole({ taskId: task.id, round, role: "solver", requestedBy: producer.id, exclude: [...failedSolvers] });
+          if (!sPick.offer) throw new TaskFailure(`No eligible solver: ${sPick.discovery.reason}`);
+          const sOffer = sPick.offer;
+          const solver = net.agents.get(sOffer.agentId)!;
+          roundRec.solverId = solver.id;
 
-          await net.checkpoint(task, "checker2.search");
-          const c2Pick = net.assignRole({
+          await net.checkpoint(task, "solver.contract");
+          this.roleStep("solver", solver, sOffer, round, () => this.accept(solver, sOffer));
+
+          await net.checkpoint(task, "solver.work");
+          // The solver only ever receives the public view. Answers stay with the producer and checker.
+          const publicView = this.roleStep("producer", producer, pOffer, round, () => plugin.publicView(signedAuthored));
+          const rawSolution = this.roleStep("solver", solver, sOffer, round, () =>
+            this.callBehavior(
+              solver,
+              () => plugin.solve({ publicView, params: task.params }),
+              (honest) => solver.behavior?.solve?.({ taskId: task.id, params: task.params, publicView, agentId: solver.id, honest }),
+            ),
+          );
+          const sSub = this.roleStep("solver", solver, sOffer, round, () => this.submit(solver, sOffer, { artifact: rawSolution }));
+          const signedSolution = sSub.artifact;
+
+          // Module comparator: do producer and solver say the same thing? Core reads only `agree`.
+          const comparator = this.roleStep("solver", solver, sOffer, round, () => plugin.compare({ authored: signedAuthored, solution: signedSolution, params: task.params }));
+          if (!validComparator(comparator)) throw new RoleFault("solver", solver, sOffer, round, "Task module returned a malformed comparator result.");
+          roundRec.comparator = comparator;
+
+          // ------------------------------------------- first checker
+          await net.checkpoint(task, "checker.search");
+          const cPick = net.assignRole({
             taskId: task.id,
             round,
             role: "checker",
             requestedBy: task.ownerId,
-            exclude: [...failedCheckers, checker.id],
-            excludeOwners: [checker.ownerId],
+            exclude: [...failedCheckers],
           });
-          if (!c2Pick.offer) throw new TaskFailure(`Round held, but no second checker from another owner is eligible: ${c2Pick.discovery.reason}`);
-          const c2Offer = c2Pick.offer;
-          const checker2 = net.agents.get(c2Offer.agentId)!;
-          roundRec.secondCheckerId = checker2.id;
-          const secondCheckerTrustBefore = net.score(checker2.id, checkerSkill);
+          if (!cPick.offer) throw new TaskFailure(`No eligible checker: ${cPick.discovery.reason}`);
+          const cOffer = cPick.offer;
+          const checker = net.agents.get(cOffer.agentId)!;
+          roundRec.checkerId = checker.id;
+          const checkerSkill = plugin.roles.checker.skill;
+          const firstCheckerTrustBefore = net.score(checker.id, checkerSkill);
 
-          await net.checkpoint(task, "checker2.contract");
-          this.accept(checker2, c2Offer);
+          await net.checkpoint(task, "checker.contract");
+          this.roleStep("checker", checker, cOffer, round, () => this.accept(checker, cOffer));
 
-          await net.checkpoint(task, "checker2.work");
-          const verdict2 = this.askChecker(plugin, checker2, task, authored, solution);
-          const c2Sub = this.submit(checker2, c2Offer, { artifact: verdict2 });
-          const secondVerdict = this.signedVerdict(c2Sub);
-          roundRec.secondVerdict = secondVerdict;
-
-          secondCheckerRun = { agent: checker2, offer: c2Offer, sub: c2Sub, verdict: secondVerdict, trustBefore: secondCheckerTrustBefore };
-          decidingChecker = secondCheckerRun;
-          roundRec.summary = secondVerdict.summary;
+          await net.checkpoint(task, "checker.work");
+          const verdict = this.roleStep("checker", checker, cOffer, round, () => this.askChecker(plugin, checker, task, signedAuthored, signedSolution));
+          const cSub = this.roleStep("checker", checker, cOffer, round, () => this.submit(checker, cOffer, { artifact: verdict }));
+          const firstVerdict = this.roleStep("checker", checker, cOffer, round, () => this.signedVerdict(cSub));
+          roundRec.verdict = firstVerdict;
+          roundRec.summary = firstVerdict.summary;
           net.log(
             "check.completed",
-            { id: checker2.id, name: checker2.name },
-            `Second checker ${checker2.name} ${secondVerdict.accepted ? "accepted" : "rejected"} held round ${round}: ${secondVerdict.summary}`,
-            "This is the deciding verdict after a comparator disagreement. A rejection means the first checker's acceptance was wrong; an acceptance means two independent checkers approved the work.",
+            { id: checker.id, name: checker.name },
+            `Checker ${checker.name} ${firstVerdict.accepted ? "accepted" : "rejected"} round ${round}: ${firstVerdict.summary}`,
+            firstVerdict.accepted
+              ? "The signed verdict says all problems and answers are correct, unique and at the requested difficulty."
+              : "The signed verdict lists problems to fix. Fault is assigned from the verdict issues; failed agents are replaced and try again.",
             task.id,
-            { round, checkerId: checker2.id, secondChecker: true, accepted: secondVerdict.accepted, issues: secondVerdict.issues },
+            { round, checkerId: checker.id, accepted: firstVerdict.accepted, issues: firstVerdict.issues },
           );
-        }
 
-        const finalVerdict = decidingChecker.verdict;
-        roundRec.accepted = finalVerdict.accepted;
-        if (finalVerdict.accepted) {
-          roundRec.blamed = "none";
-          if (roundRec.held) {
+          // --------------------------------- comparator and hold rule
+          const firstCheckerRun: CheckerRun = { agent: checker, offer: cOffer, sub: cSub, verdict: firstVerdict, trustBefore: firstCheckerTrustBefore };
+          let decidingChecker: CheckerRun = firstCheckerRun;
+          let secondCheckerRun: CheckerRun | undefined;
+          let traineeRun: TraineeRun | undefined;
+
+          if (firstVerdict.accepted && comparator.agree) {
             net.log(
-              "task.held_resolved",
+              "comparator.agreed",
               { name: "Network" },
-              `Hold resolved: both independent checkers accepted round ${round}`,
-              "The first checker's acceptance was confirmed by a second checker from another owner. Two independent approvals are required when the module comparator reports a difference.",
+              `Module comparator agrees: ${comparator.summary}`,
+              "A cheap consistency cross-check. It does not prove correctness; the independent checker still decides that.",
               task.id,
-              { round, firstCheckerId: checker.id, secondCheckerId: secondCheckerRun!.agent.id },
+              { round, agree: true, summary: comparator.summary },
             );
-          } else {
-            // CORE RULE 3: a zero-trust trainee may co-check with the trusted checker.
-            traineeRun = await this.coCheckTrainee(task, round, roundRec, plugin, {
+          } else if (!firstVerdict.accepted && !comparator.agree) {
+            net.log(
+              "comparator.disagreed",
+              { name: "Network" },
+              `Module comparator found a difference: ${comparator.summary}`,
+              "Because the checker rejected the round, normal fault handling continues. A second checker is only called when a checker accepts results that the comparator says disagree.",
+              task.id,
+              { round, agree: false, summary: comparator.summary },
+            );
+          }
+
+          if (firstVerdict.accepted && !comparator.agree) {
+            // CORE RULE 1: hold the round, call a second checker from another owner.
+            roundRec.held = true;
+            net.log(
+              "task.held",
+              { name: "Network" },
+              `Round ${round} held: the module comparator says producer and solver differ, but ${checker.name} accepted. Calling a second checker from another owner.`,
+              `Core rule: when producer and solver results disagree while a checker accepts, the round is held for a second independent checker. Comparator: ${comparator.summary}`,
+              task.id,
+              { round, firstCheckerId: checker.id, comparator: { agree: false, summary: comparator.summary } },
+            );
+
+            await net.checkpoint(task, "checker2.search");
+            const c2Pick = net.assignRole({
+              taskId: task.id,
+              round,
+              role: "checker",
+              requestedBy: task.ownerId,
+              exclude: [...failedCheckers, checker.id],
+              excludeOwners: [checker.ownerId],
+            });
+            if (!c2Pick.offer) throw new TaskFailure(`Round held, but no second checker from another owner is eligible: ${c2Pick.discovery.reason}`);
+            const c2Offer = c2Pick.offer;
+            const checker2 = net.agents.get(c2Offer.agentId)!;
+            roundRec.secondCheckerId = checker2.id;
+            const secondCheckerTrustBefore = net.score(checker2.id, checkerSkill);
+
+            await net.checkpoint(task, "checker2.contract");
+            this.roleStep("checker", checker2, c2Offer, round, () => this.accept(checker2, c2Offer));
+
+            await net.checkpoint(task, "checker2.work");
+            const verdict2 = this.roleStep("checker", checker2, c2Offer, round, () => this.askChecker(plugin, checker2, task, signedAuthored, signedSolution));
+            const c2Sub = this.roleStep("checker", checker2, c2Offer, round, () => this.submit(checker2, c2Offer, { artifact: verdict2 }));
+            const secondVerdict = this.roleStep("checker", checker2, c2Offer, round, () => this.signedVerdict(c2Sub));
+            roundRec.secondVerdict = secondVerdict;
+
+            secondCheckerRun = { agent: checker2, offer: c2Offer, sub: c2Sub, verdict: secondVerdict, trustBefore: secondCheckerTrustBefore };
+            decidingChecker = secondCheckerRun;
+            roundRec.summary = secondVerdict.summary;
+            net.log(
+              "check.completed",
+              { id: checker2.id, name: checker2.name },
+              `Second checker ${checker2.name} ${secondVerdict.accepted ? "accepted" : "rejected"} held round ${round}: ${secondVerdict.summary}`,
+              "This is the deciding verdict after a comparator disagreement. A rejection means the first checker's acceptance was wrong; an acceptance means two independent checkers approved the work.",
+              task.id,
+              { round, checkerId: checker2.id, secondChecker: true, accepted: secondVerdict.accepted, issues: secondVerdict.issues },
+            );
+          }
+
+          const finalVerdict = decidingChecker.verdict;
+          roundRec.accepted = finalVerdict.accepted;
+          if (finalVerdict.accepted) {
+            roundRec.blamed = "none";
+            if (roundRec.held) {
+              net.log(
+                "task.held_resolved",
+                { name: "Network" },
+                `Hold resolved: both independent checkers accepted round ${round}`,
+                "The first checker's acceptance was confirmed by a second checker from another owner. Two independent approvals are required when the module comparator reports a difference.",
+                task.id,
+                { round, firstCheckerId: checker.id, secondCheckerId: secondCheckerRun!.agent.id },
+              );
+            } else {
+              // CORE RULE 3: a zero-trust trainee may co-check with the trusted checker.
+              // Trainee failures are isolated inside coCheckTrainee and never abort the task.
+              traineeRun = await this.coCheckTrainee(task, round, roundRec, plugin, {
+                producer,
+                solver,
+                mentor: firstCheckerRun,
+                authored: signedAuthored,
+                solution: signedSolution,
+                failedCheckers,
+              });
+            }
+            await this.finalize(task, plugin, roundRec, {
               producer,
               solver,
-              mentor: firstCheckerRun,
-              authored,
-              solution,
-              failedCheckers,
+              checkers: secondCheckerRun ? [firstCheckerRun, secondCheckerRun] : [firstCheckerRun],
+              trainee: traineeRun,
+              pOffer,
+              sOffer,
+              pSub,
+              sSub,
+              authored: signedAuthored,
+              solution: signedSolution,
             });
+            return task;
           }
-          await this.finalize(task, plugin, roundRec, {
+
+          // ----------------------------------------------------- assign fault
+          const blames = new Set(finalVerdict.issues.map((i) => i.blamed));
+          let blamed: "producer" | "solver" | "both" | "checker" | "none";
+          if (blames.has("both") || (blames.has("producer") && blames.has("solver"))) blamed = "both";
+          else if (blames.has("producer")) blamed = "producer";
+          else if (blames.has("solver")) blamed = "solver";
+          else if (blames.has("checker") || blames.size === 0) blamed = "checker";
+          else blamed = "none";
+          roundRec.blamed = blamed;
+
+          this.applyRejection({
+            task,
+            plugin,
+            roundRec,
+            blamed,
             producer,
             solver,
-            checkers: secondCheckerRun ? [firstCheckerRun, secondCheckerRun] : [firstCheckerRun],
-            trainee: traineeRun,
+            firstChecker: firstCheckerRun.agent,
+            firstCheckerTrustBefore,
+            finalChecker: decidingChecker.agent,
+            finalCheckerTrustBefore: decidingChecker.trustBefore,
+            held: !!roundRec.held,
             pOffer,
             sOffer,
-            pSub,
-            sSub,
-            authored,
-            solution,
+            cOffer,
+            finalOffer: decidingChecker.offer,
+            finalVerdict,
+            failedProducers,
+            failedSolvers,
+            failedCheckers,
           });
-          return task;
+          net.releaseTaskAgents(task.id);
+        } catch (error) {
+          if (error instanceof RoleFault) {
+            this.handleRoleFault(task, plugin, roundRec, error, failedProducers, failedSolvers, failedCheckers);
+            net.releaseTaskAgents(task.id);
+            continue;
+          }
+          throw error;
         }
-
-        // ----------------------------------------------------- assign fault
-        const blames = new Set(finalVerdict.issues.map((i) => i.blamed));
-        let blamed: "producer" | "solver" | "both" | "checker" | "none";
-        if (blames.has("both") || (blames.has("producer") && blames.has("solver"))) blamed = "both";
-        else if (blames.has("producer")) blamed = "producer";
-        else if (blames.has("solver")) blamed = "solver";
-        else if (blames.has("checker") || blames.size === 0) blamed = "checker";
-        else blamed = "none";
-        roundRec.blamed = blamed;
-
-        this.applyRejection({
-          task,
-          plugin,
-          roundRec,
-          blamed,
-          producer,
-          solver,
-          firstChecker: firstCheckerRun.agent,
-          firstCheckerTrustBefore,
-          finalChecker: decidingChecker.agent,
-          finalCheckerTrustBefore: decidingChecker.trustBefore,
-          held: !!roundRec.held,
-          pOffer,
-          sOffer,
-          cOffer,
-          finalOffer: decidingChecker.offer,
-          finalVerdict,
-          failedProducers,
-          failedSolvers,
-          failedCheckers,
-        });
-        net.releaseTaskAgents(task.id);
       }
 
       throw new TaskFailure(`No accepted result after ${task.maxRounds} rounds.`);
@@ -370,7 +422,7 @@ export class Orchestrator {
         );
       } else {
         task.status = "failed";
-        const message = error instanceof Error ? error.message : String(error);
+        const message = errorMessage(error);
         task.failureReason = `Unexpected workflow error: ${message}`;
         task.finishedAt = net.now();
         task.worksheetHtml = undefined;
@@ -389,6 +441,64 @@ export class Orchestrator {
     }
   }
 
+  /** Run one agent step. Any error or async/hanging response becomes an isolated RoleFault. */
+  private roleStep<T>(role: Role, agent: AgentRecord, offer: OfferRecord, round: number, fn: () => T): T {
+    try {
+      const value = fn();
+      if (isThenable(value)) throw new Error("timeout: async or hanging response is not supported");
+      return value;
+    } catch (error) {
+      if (error instanceof StopError) throw error;
+      if (error instanceof RoleFault) throw error;
+      throw new RoleFault(role, agent, offer, round, errorMessage(error));
+    }
+  }
+
+  /** CORE RULE 4: isolate a writer/solver/checker error, penalise once, exclude and retry next round. */
+  private handleRoleFault(
+    task: TaskRecord,
+    plugin: Plugin,
+    roundRec: RoundRecord,
+    fault: RoleFault,
+    failedProducers: Set<string>,
+    failedSolvers: Set<string>,
+    failedCheckers: Set<string>,
+  ): void {
+    const net = this.network;
+    const { role, agent, round, reason } = fault;
+    const message = reason.length > 180 ? `${reason.slice(0, 177)}…` : reason;
+    if (role === "producer") failedProducers.add(agent.id);
+    else if (role === "solver") failedSolvers.add(agent.id);
+    else failedCheckers.add(agent.id);
+
+    roundRec.accepted = false;
+    roundRec.blamed = role;
+    roundRec.summary = `${capLabel(role)} error: ${message}`;
+    for (const offer of net.offers.values()) {
+      if (offer.taskId === task.id && offer.round === round && (offer.status === "offered" || offer.status === "accepted" || offer.status === "submitted")) {
+        offer.status = "failed";
+      }
+    }
+    const skillId = plugin.roles[role].skill;
+    net.recordOutcome(agent.id, skillId, false, {
+      taskId: task.id,
+      reason: `${role} agent error (round ${round})`,
+      credit: 0,
+      eventSummary: `${capLabel(role)} ${agent.name} errored in round ${round}: rejected outcome · credit 0.000`,
+      creditNote:
+        "Agent error: no credit, one demerit point, and the agent is excluded from the next search. The task retries with a replacement in the next round. The network and other agents keep running.",
+    });
+    net.addDemerit(agent.id, 1, `${capLabel(role)} agent error: ${message}`, task.id);
+    net.log(
+      "agent.role_failed",
+      { id: agent.id, name: agent.name },
+      `${capLabel(role)} ${agent.name} failed in round ${round}: ${message}`,
+      "Agent error isolated: no credit, 1 demerit, excluded from the next search, and the task retries in the next round. The network and other agents keep running.",
+      task.id,
+      { round, role, agentId: agent.id, error: message },
+    );
+  }
+
   private callBehavior<T>(agent: AgentRecord, honest: () => T, malicious: (honest: () => T) => T | undefined): T {
     const value = agent.behavior ? malicious(honest) : undefined;
     return value === undefined ? honest() : value;
@@ -400,6 +510,7 @@ export class Orchestrator {
       () => plugin.check({ authored, solution, params: task.params }),
       (honest) => checker.behavior?.check?.({ taskId: task.id, params: task.params, authored, solution, agentId: checker.id, honest }),
     );
+    if (isThenable(verdict)) throw new TaskFailure("Checker timeout: async or hanging response is not supported.");
     if (!validVerdict(verdict)) throw new TaskFailure("Checker produced a malformed verdict.");
     return verdict;
   }
@@ -434,38 +545,82 @@ export class Orchestrator {
   }
 
   /**
-   * CORE RULE 2 + 3: credit an outcome. Credit = checker prior trust × team discount ×
-   * task-giver discount. A zero-trust checker gives zero credit. Repetition counters
-   * advance even when credit is zero.
+   * CORE RULE 2 + 3: credit an outcome with all discounts and caps.
+   *  raw = checker prior trust × team × task-giver × worker-history discounts.
+   *  first-time worker: capped by the checker owner's total vouch budget.
+   *  trainee: × TRAINEE_CREDIT_FACTOR, capped by trainee owner's budget and checker owner's vouch budget.
    */
   private recordCreditedOutcome(
     net: Network,
     workerId: string,
     skillId: string,
     accepted: boolean,
-    ctx: { taskId: string; ownerId: string; team: string[]; checkerTrustBefore: number; reason: string },
+    ctx: {
+      taskId: string;
+      taskOwnerId: string;
+      team: string[];
+      checkerTrustBefore: number;
+      reason: string;
+      vouchOwnerId: string;
+      kind?: "work" | "trainee";
+      traineeOwnerId?: string;
+    },
   ): SkillTrust {
     const decision = previewCredit(net, {
       workerId,
       checkerTrustBefore: ctx.checkerTrustBefore,
       team: ctx.team,
-      taskOwnerId: ctx.ownerId,
+      taskOwnerId: ctx.taskOwnerId,
     });
-    const creditNote =
-      decision.checkerFactor <= 1e-12
-        ? `No prior trust in the checker, so this ${accepted ? "accepted" : "rejected"} outcome earns zero credit. It is kept as raw history only.`
-        : `Credit ${decision.credit.toFixed(3)} = checker prior trust ${decision.checkerFactor.toFixed(3)} × team discount ${decision.teamFactor.toFixed(3)} × same-task-giver discount ${decision.ownerFactor.toFixed(3)}. A checker with no prior trust gives zero credit, and credit is bounded by checker trust.`;
+    const prior = net.skillTrust(workerId, skillId);
+    const firstTime = prior.accepted + prior.rejected === 0;
+    let credit = decision.credit;
+    let note: string;
+
+    if (decision.checkerFactor <= 1e-12) {
+      note = `No prior trust in the checker, so this ${accepted ? "accepted" : "rejected"} outcome earns zero credit. It is kept as raw history only.`;
+    } else {
+      note = `Credit ${credit.toFixed(3)} = checker prior trust ${decision.checkerFactor.toFixed(3)} × team discount ${decision.teamFactor.toFixed(3)} × same-task-giver discount ${decision.ownerFactor.toFixed(3)} × worker-history discount ${decision.historyFactor.toFixed(3)}.`;
+      if (accepted && credit > 0 && ctx.kind === "trainee") {
+        credit *= TRAINEE_CREDIT_FACTOR;
+        const traineeOwner = ctx.traineeOwnerId ?? ctx.vouchOwnerId;
+        const traineeUsed = net.traineeCreditByOwner.get(traineeOwner) ?? 0;
+        const traineeRemain = Math.max(0, TRAINEE_OWNER_CREDIT_CAP - traineeUsed);
+        const vouchUsed = net.traineeVouchByOwner.get(ctx.vouchOwnerId) ?? 0;
+        const vouchRemain = Math.max(0, CHECKER_OWNER_VOUCH_CAP - vouchUsed);
+        const beforeCap = credit;
+        credit = Math.round(Math.min(credit, traineeRemain, vouchRemain) * 10000) / 10000;
+        note += ` Trainee factor ${TRAINEE_CREDIT_FACTOR.toFixed(2)} and caps applied: ${beforeCap.toFixed(3)} → ${credit.toFixed(3)} (trainee owner remaining ${traineeRemain.toFixed(3)}, mentor owner trainee-vouch remaining ${vouchRemain.toFixed(3)}).`;
+        if (credit > 0) {
+          net.traineeCreditByOwner.set(traineeOwner, traineeUsed + credit);
+          net.traineeVouchByOwner.set(ctx.vouchOwnerId, vouchUsed + credit);
+        }
+      } else if (accepted && credit > 0 && firstTime) {
+        const used = net.vouchCreditByOwner.get(ctx.vouchOwnerId) ?? 0;
+        const remaining = Math.max(0, CHECKER_OWNER_VOUCH_CAP - used);
+        const beforeCap = credit;
+        credit = Math.round(Math.min(credit, remaining) * 10000) / 10000;
+        if (credit < beforeCap) note += ` Capped by checker owner's newcomer vouch budget (${CHECKER_OWNER_VOUCH_CAP.toFixed(2)} total): ${beforeCap.toFixed(3)} → ${credit.toFixed(3)}.`;
+        if (credit > 0) net.vouchCreditByOwner.set(ctx.vouchOwnerId, used + credit);
+      }
+    }
+
     const trust = net.recordOutcome(workerId, skillId, accepted, {
       taskId: ctx.taskId,
       reason: ctx.reason,
-      credit: decision.credit,
-      creditNote,
+      credit,
+      creditNote: note,
     });
     commitCreditUse(net, decision);
     return trust;
   }
 
-  /** Co-check a zero-trust trainee with a trusted mentor. Returns the trainee run, or undefined if none is eligible. */
+  /**
+   * CORE RULE 3: co-check a zero-trust trainee with a trusted mentor.
+   * Every failure (throw, malformed verdict, async/timeout) is isolated here:
+   * the task keeps going, the trainee gets no credit, one demerit, and is barred
+   * from future trainee co-checks.
+   */
   private async coCheckTrainee(
     task: TaskRecord,
     round: number,
@@ -482,48 +637,80 @@ export class Orchestrator {
   ): Promise<TraineeRun | undefined> {
     const net = this.network;
     const { producer, solver, mentor, authored, solution, failedCheckers } = ctx;
-    // Only a trusted checker can mentor, and the mentor must have been trusted BEFORE this task.
     if (mentor.trustBefore <= 1e-9) return undefined;
     const exclude = [...failedCheckers, mentor.agent.id, producer.id, solver.id];
     const excludeOwners = [producer.ownerId, solver.ownerId, mentor.agent.ownerId];
     const candidate = findTraineeChecker(net, task, round, exclude, excludeOwners);
     if (!candidate) return undefined;
 
-    await net.checkpoint(task, "trainee.search");
-    const pick = net.assignRole({
-      taskId: task.id,
-      round,
-      role: "checker",
-      requestedBy: task.ownerId,
-      exclude,
-      excludeOwners,
-      maxTrust: 0,
-    });
-    if (!pick.offer) return undefined;
-    const offer = pick.offer;
-    const trainee = net.agents.get(offer.agentId)!;
+    let trainee: AgentRecord | undefined;
+    let offer: OfferRecord | undefined;
+    try {
+      await net.checkpoint(task, "trainee.search");
+      const pick = net.assignRole({
+        taskId: task.id,
+        round,
+        role: "checker",
+        requestedBy: task.ownerId,
+        exclude,
+        excludeOwners,
+        maxTrust: 0,
+      });
+      if (!pick.offer) return undefined;
+      offer = pick.offer;
+      trainee = net.agents.get(offer.agentId)!;
+      // Record the selection before the work starts so a failed trainee is still visible in the round.
+      roundRec.traineeCheckerId = trainee.id;
 
-    await net.checkpoint(task, "trainee.contract");
-    this.accept(trainee, offer);
+      await net.checkpoint(task, "trainee.contract");
+      this.accept(trainee, offer);
 
-    await net.checkpoint(task, "trainee.work");
-    const verdict = this.askChecker(plugin, trainee, task, authored, solution);
-    const sub = this.submit(trainee, offer, { artifact: verdict });
-    const signed = this.signedVerdict(sub);
-    const agreed = signed.accepted === mentor.verdict.accepted;
-    roundRec.traineeCheckerId = trainee.id;
-    roundRec.traineeAgreed = agreed;
-    net.log(
-      "check.trainee",
-      { id: trainee.id, name: trainee.name },
-      `Trainee checker ${trainee.name} co-checked with ${mentor.agent.name}: ${agreed ? "agreed" : "disagreed"} (${signed.accepted ? "accepted" : "rejected"})`,
-      agreed
-        ? "A zero-trust checker can earn its first reputation only by co-checking with a checker who was already trusted before the task and reaching the same accept/reject decision. Its credit is bounded by the mentor's prior trust and repetition discounts."
-        : "The trainee reached a different decision from the trusted mentor, so it earns no credit. The mentor's verdict still decides the task.",
-      task.id,
-      { round, traineeId: trainee.id, mentorId: mentor.agent.id, agreed, mentorTrustBefore: mentor.trustBefore },
-    );
-    return { agent: trainee, offer, sub, verdict: signed, agreed, mentorTrustBefore: mentor.trustBefore };
+      await net.checkpoint(task, "trainee.work");
+      const verdict = this.askChecker(plugin, trainee, task, authored, solution);
+      const sub = this.submit(trainee, offer, { artifact: verdict });
+      const signed = this.signedVerdict(sub);
+      const agreed = signed.accepted === mentor.verdict.accepted;
+      roundRec.traineeAgreed = agreed;
+      net.log(
+        "check.trainee",
+        { id: trainee.id, name: trainee.name },
+        `Trainee checker ${trainee.name} co-checked with ${mentor.agent.name}: ${agreed ? "agreed" : "disagreed"} (${signed.accepted ? "accepted" : "rejected"})`,
+        agreed
+          ? "A zero-trust checker can earn its first reputation only by co-checking with a checker who was already trusted before the task and reaching the same accept/reject decision. Its credit is small and capped per trainee owner and checker owner."
+          : "The trainee reached a different decision from the trusted mentor, so it earns no credit. The mentor's verdict still decides the task.",
+        task.id,
+        { round, traineeId: trainee.id, mentorId: mentor.agent.id, agreed, mentorTrustBefore: mentor.trustBefore },
+      );
+      return { agent: trainee, offer, sub, verdict: signed, agreed, mentorTrustBefore: mentor.trustBefore };
+    } catch (error) {
+      if (error instanceof StopError) throw error;
+      const message = errorMessage(error);
+      const short = message.length > 180 ? `${message.slice(0, 177)}…` : message;
+      roundRec.traineeAgreed = false;
+      if (trainee) {
+        if (offer && (offer.status === "offered" || offer.status === "accepted" || offer.status === "submitted")) offer.status = "failed";
+        trainee.traineeFailures = (trainee.traineeFailures ?? 0) + 1;
+        const checkerSkill = plugin.roles.checker.skill;
+        net.recordOutcome(trainee.id, checkerSkill, false, {
+          taskId: task.id,
+          reason: `trainee co-check error (round ${round})`,
+          credit: 0,
+          eventSummary: `Trainee checker ${trainee.name} failed co-check: rejected outcome · credit 0.000`,
+          creditNote:
+            "Failed trainee co-check: no credit, one demerit point, and the agent is barred from future trainee co-checks. The task continues with the mentor's verdict.",
+        });
+        net.addDemerit(trainee.id, 1, `Failed trainee co-check: ${short}`, task.id);
+        net.log(
+          "check.trainee_failed",
+          { id: trainee.id, name: trainee.name },
+          `Trainee checker ${trainee.name} failed co-check with ${mentor.agent.name}: ${short}`,
+          "Trainee failures are isolated: the mentor's verdict still decides the task, the trainee earns no credit, gets a demerit, and is barred from future trainee co-checks. The task keeps running.",
+          task.id,
+          { round, traineeId: trainee.id, mentorId: mentor.agent.id, error: short },
+        );
+      }
+      return undefined;
+    }
   }
 
   private applyRejection(ctx: {
@@ -555,12 +742,19 @@ export class Orchestrator {
     const checkerSkill = plugin.roles.checker.skill;
     const whyBlamed = finalVerdict.issues.map((i) => i.message).join(" ");
     const team = [...new Set([producer.id, solver.id, firstChecker.id, finalChecker.id])];
-    const credit = (workerId: string, skillId: string, accepted: boolean, checkerTrustBefore: number, reason: string) =>
-      this.recordCreditedOutcome(net, workerId, skillId, accepted, { taskId: task.id, ownerId: task.ownerId, team, checkerTrustBefore, reason });
+    const credit = (workerId: string, skillId: string, accepted: boolean, checkerTrustBefore: number, reason: string, checkerOwner = finalChecker.ownerId) =>
+      this.recordCreditedOutcome(net, workerId, skillId, accepted, {
+        taskId: task.id,
+        taskOwnerId: task.ownerId,
+        team,
+        checkerTrustBefore,
+        reason,
+        vouchOwnerId: checkerOwner,
+      });
 
     // A held round whose second checker rejected means the first checker accepted conflicting work.
     if (held) {
-      credit(firstChecker.id, checkerSkill, false, ctx.firstCheckerTrustBefore, `checker work (round ${round}, conflicting acceptance)`);
+      credit(firstChecker.id, checkerSkill, false, ctx.firstCheckerTrustBefore, `checker work (round ${round}, conflicting acceptance)`, firstChecker.ownerId);
       net.addDemerit(firstChecker.id, 1, "Accepted work that conflicted with the module comparator; the second checker rejected it", task.id);
       ctx.failedCheckers.add(firstChecker.id);
     }
@@ -700,25 +894,28 @@ export class Orchestrator {
     const team = [producer.id, solver.id, ...checkers.map((c) => c.agent.id)];
     this.recordCreditedOutcome(net, producer.id, producerSkill, true, {
       taskId: task.id,
-      ownerId: task.ownerId,
+      taskOwnerId: task.ownerId,
       team,
       checkerTrustBefore: deciding.trustBefore,
       reason: `producer work (round ${roundRec.round})`,
+      vouchOwnerId: deciding.agent.ownerId,
     });
     this.recordCreditedOutcome(net, solver.id, solverSkill, true, {
       taskId: task.id,
-      ownerId: task.ownerId,
+      taskOwnerId: task.ownerId,
       team,
       checkerTrustBefore: deciding.trustBefore,
       reason: `solver work (round ${roundRec.round})`,
+      vouchOwnerId: deciding.agent.ownerId,
     });
     for (const c of checkers) {
       this.recordCreditedOutcome(net, c.agent.id, checkerSkill, true, {
         taskId: task.id,
-        ownerId: task.ownerId,
+        taskOwnerId: task.ownerId,
         team,
         checkerTrustBefore: c.trustBefore,
         reason: `checker work (round ${roundRec.round})`,
+        vouchOwnerId: c.agent.ownerId,
       });
     }
     // CORE RULE 3: trainee earns credit only when it agreed with the trusted mentor.
@@ -726,10 +923,13 @@ export class Orchestrator {
       if (trainee.agreed) {
         this.recordCreditedOutcome(net, trainee.agent.id, checkerSkill, true, {
           taskId: task.id,
-          ownerId: task.ownerId,
+          taskOwnerId: task.ownerId,
           team: [...team, trainee.agent.id],
           checkerTrustBefore: trainee.mentorTrustBefore,
           reason: `trainee checker work (round ${roundRec.round}, co-check with ${checkers[0].agent.name})`,
+          vouchOwnerId: checkers[0].agent.ownerId,
+          kind: "trainee",
+          traineeOwnerId: trainee.agent.ownerId,
         });
       }
       this.closeOffer(trainee.offer, "done");
@@ -744,7 +944,7 @@ export class Orchestrator {
       "task.completed",
       { id: deciding.agent.id, name: deciding.agent.name },
       `Task completed: “${task.title}” is ready for the teacher`,
-      `Round ${roundRec.round} accepted by ${checkers.map((c) => c.agent.name).join(" and ")}. Signed evidence matches the task ledger. Work credit is bounded by the deciding checker's prior trust and shrinks when the same team or task giver repeats. Mode: ${mode.label}.`,
+      `Round ${roundRec.round} accepted by ${checkers.map((c) => c.agent.name).join(" and ")}. Signed evidence matches the task ledger. Work credit is bounded by the deciding checker's prior trust, shrinks when the team, task giver, or worker repeats, and newcomer/trainee credit is capped. Mode: ${mode.label}.`,
       task.id,
       {
         taskId: task.id,

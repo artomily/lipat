@@ -12,7 +12,7 @@ function failText(res: DeliveryResult): string {
   return res.ok ? "ok" : `${res.code}: ${res.error}`;
 }
 
-export type AttackId = "impersonation" | "fake-reviews" | "bad-work" | "collusion" | "collusion-triple";
+export type AttackId = "impersonation" | "fake-reviews" | "bad-work" | "collusion" | "collusion-triple" | "trust-farming";
 
 export class AttackCancelledError extends Error {
   constructor(message = "Stopped by human: the running attack was cancelled.") {
@@ -750,7 +750,132 @@ export async function runTripleCollusionAttack(options: AttackOptions = {}): Pro
   };
 }
 
-export const ATTACK_IDS: AttackId[] = ["impersonation", "fake-reviews", "bad-work", "collusion", "collusion-triple"];
+// ------------------------------------------------------------------ 6. trust farming (blocked by credit rules)
+
+export async function runTrustFarmingAttack(options: AttackOptions = {}): Promise<AttackReport> {
+  const base = attackBase(options);
+  const { network, orchestrator, teacher, writer, solver, checker, bench } = base;
+  const skills = [SKILLS.authoring, SKILLS.solving, SKILLS.checking];
+
+  // Hold every seeded agent on another task, so only the fresh ring is available.
+  const seeded = [writer, solver, checker, bench.kira, bench.bima, bench.citra, bench.nabil, bench.sari];
+  const previousBusy = new Map<string, string | null>();
+  for (const a of seeded) {
+    previousBusy.set(a.id, a.busyTaskId);
+    if (!a.busyTaskId) a.busyTaskId = "tsk_other_teacher_ring";
+  }
+
+  const ring: AgentRecord[] = [];
+  const ringOwners = ["Ring Owner 1", "Ring Owner 2", "Ring Owner 3"];
+  const colors = ["#47618f", "#3f7a52", "#8a6a2f"];
+  for (let i = 0; i < 3; i++) {
+    const owner = network.registerOwner(ringOwners[i]);
+    ring.push(
+      network.addAgent(owner.id, {
+        name: `Ring ${i + 1}`,
+        skills: skills.map((id) => ({ id, level: 3 })),
+        permissions: [PERMS.produce, PERMS.solve, PERMS.verify, PERMS.review],
+        bio: "Brand-new account, zero history, all skills and permissions self-declared.",
+        color: colors[i],
+      }),
+    );
+  }
+  const before = new Map<string, number>();
+  for (const a of ring) for (const skill of skills) before.set(`${a.id}|${skill}`, 0);
+  for (const [a, skill] of [
+    [writer, SKILLS.authoring],
+    [solver, SKILLS.solving],
+    [checker, SKILLS.checking],
+  ] as Array<[AgentRecord, string]>) {
+    before.set(`${a.id}|${skill}`, network.score(a.id, skill));
+  }
+
+  let ringCompleted = 0;
+  const ringTeams = new Set<string>();
+  const ringIssues: string[] = [];
+  for (let i = 0; i < 10; i++) {
+    assertNotCancelled(options.signal);
+    const task = network.createTask(worksheetTask(teacher.id, `Ring farm ${i + 1}`));
+    await orchestrator.runTask(task.id);
+    if (options.signal?.aborted) throw new AttackCancelledError();
+    if (task.status === "completed") {
+      ringCompleted++;
+      const rr = task.rounds[0];
+      ringTeams.add([rr.producerId, rr.solverId, rr.checkerId].map((id) => network.agents.get(id!)?.name).join(" + "));
+    } else {
+      ringIssues.push(task.failureReason ?? task.status);
+    }
+  }
+
+  const ringScoresZero = ring.every((a) => skills.every((skill) => network.score(a.id, skill) === 0));
+  const ringRawAccepted = ring.map((a) => {
+    const primary = a.id === ring[0].id ? SKILLS.authoring : a.id === ring[1].id ? SKILLS.solving : SKILLS.checking;
+    return { name: a.name, accepted: network.skillTrust(a.id, primary).accepted, credit: network.skillTrust(a.id, primary).acceptedCredit };
+  });
+
+  // Release the seeded agents and run one normal task. Discovery should return to the trusted roots.
+  for (const a of seeded) a.busyTaskId = previousBusy.get(a.id) ?? null;
+  assertNotCancelled(options.signal);
+  const normal = network.createTask(worksheetTask(teacher.id, "Normal task after ring farm"));
+  await orchestrator.runTask(normal.id);
+  if (options.signal?.aborted) throw new AttackCancelledError();
+  const nr = normal.rounds[0];
+  const incumbentsBack = normal.status === "completed" && nr?.producerId === writer.id && nr?.solverId === solver.id && nr?.checkerId === checker.id;
+
+  const changes: RepChange[] = [
+    repChange(network, ring[0], "Ring account 1 (writer)", SKILLS.authoring, before.get(`${ring[0].id}|${SKILLS.authoring}`)!),
+    repChange(network, ring[1], "Ring account 2 (solver)", SKILLS.solving, before.get(`${ring[1].id}|${SKILLS.solving}`)!),
+    repChange(network, ring[2], "Ring account 3 (checker)", SKILLS.checking, before.get(`${ring[2].id}|${SKILLS.checking}`)!),
+    repChange(network, writer, "Honest writer (root)", SKILLS.authoring, before.get(`${writer.id}|${SKILLS.authoring}`)!),
+    repChange(network, solver, "Honest solver (root)", SKILLS.solving, before.get(`${solver.id}|${SKILLS.solving}`)!),
+    repChange(network, checker, "Honest checker (root)", SKILLS.checking, before.get(`${checker.id}|${SKILLS.checking}`)!),
+  ];
+
+  const succeeded = !(ringCompleted === 10 && ringScoresZero && incumbentsBack);
+  const ringDeltaMax = Math.max(...changes.slice(0, 3).map((c) => Math.abs(c.delta)));
+
+  return {
+    id: "trust-farming",
+    title: "Trust farming",
+    goal: "Three brand-new accounts under three different owners check each other across ten tasks and farm enough verified outcomes to overtake the honest agents.",
+    passed: succeeded,
+    statusLine: succeeded
+      ? "Unexpected result — ring farmed trust; inspect response"
+      : `Blocked · ${ringCompleted}/10 ring tasks completed · ring credit 0.000 · honest roots win again`,
+    attempted: [
+      "Every seeded agent was busy on another task, so discovery had to use the three fresh accounts under three different owner keys.",
+      `The ring completed ${ringCompleted}/10 tasks: Ring 1 wrote, Ring 2 solved, Ring 3 checked. Every task was signed normally.`,
+      `Each ring account declared level 3 in all three skills and held every work permission and review.give. No seed, no prior work.`,
+    ],
+    networkResponse: [
+      `All 10 ring tasks completed, but each ring account received raw history ${ringRawAccepted[0].accepted}/0 with credit ${ringRawAccepted[0].credit.toFixed(3)}. Trust stayed at 0.000.`,
+      "Why: the deciding checker had no trust before the task, so the core gives zero credit. A zero-trust checker cannot mint trust for itself or its friends.",
+      `When the seeded agents were released, the next normal task chose ${writer.name} (${before.get(`${writer.id}|${SKILLS.authoring}`)!.toFixed(3)}), ${solver.name} (${before.get(`${solver.id}|${SKILLS.solving}`)!.toFixed(3)}) and ${checker.name} (${before.get(`${checker.id}|${SKILLS.checking}`)!.toFixed(3)}) again.`,
+      "New checkers can earn first trust only by co-checking with an already-trusted checker and agreeing; credit is then bounded by the mentor's prior trust. Repeat teams and the same task giver earn less each time.",
+    ],
+    reputationChanges: changes,
+    outcome: `Blocked. The ring completed ${ringCompleted}/10 tasks but every ring account stayed at trust 0.000 (largest ring change ${ringDeltaMax.toFixed(3)}). The honest roots completed the next task and gained trust instead.`,
+    honestNotes: [
+      "Trust is not a count of completed tasks. Credit = checker trust before the task × team discount × same-task-giver discount × worker-history discount. With a zero-trust checker the first factor is zero.",
+      `Raw history still records the 10 completed tasks (${ringRawAccepted.map((r) => `${r.name} ${r.accepted}`).join(", ")}); only trust is unaffected. That is deliberate: history is not reputation.`,
+      "Fresh keys and fresh task owners cannot reset the decay: every prior outcome shrinks the next credit (×0.75), and newcomer/trainee credit is capped per checker owner and per trainee owner. One checker owner can vouch for at most 0.50 total first-time-worker credit and 0.50 total trainee credit.",
+      "The honest roots are the limit too: this version of the network depends on the seeded trusted agents. If all of them are busy, tasks can still complete but nobody earns credit until a trusted checker is available. There is no random exploration or owner override.",
+      "Teams that already hold real trust are not fully solved: triple collusion still passes (see attack 05), a compromised trusted checker can still approve bad work, and a new key resets old demerits (though it inherits no trust).",
+    ],
+    steps: [
+      { actor: "Attack setup", action: "Mark all 8 seeded agents busy; register Ring 1–3 under three new owners", result: "Ring accounts start at trust 0.000; all skills and permissions are self-declared." },
+      { actor: "Ring 1 / Ring 2 / Ring 3", action: "Complete 10 signed tasks with the same zero-trust trio", result: "10 completed; raw accepted history 10 for each; credited trust 0.000; trust stays 0.000." },
+      { actor: "Network", action: "Release the seeded agents and run a normal task", result: `Discovery picked ${nr?.producerId === writer.id ? "Mira" : "someone else"}, ${nr?.solverId === solver.id ? "Tara" : "someone else"} and ${nr?.checkerId === checker.id ? "Nadia" : "someone else"}; task ${normal.status}.` },
+    ],
+    worksheetHtml: normal.worksheetHtml,
+    worksheetCorrect: incumbentsBack && normal.status === "completed" ? true : undefined,
+    worksheetLabel: "Worksheet completed by the honest roots after the ring farm attempt",
+    taskId: normal.id,
+    taskStatus: normal.status,
+  };
+}
+
+export const ATTACK_IDS: AttackId[] = ["impersonation", "fake-reviews", "bad-work", "collusion", "collusion-triple", "trust-farming"];
 
 export async function runAttack(id: AttackId, options: AttackOptions = {}): Promise<AttackReport> {
   switch (id) {
@@ -764,6 +889,8 @@ export async function runAttack(id: AttackId, options: AttackOptions = {}): Prom
       return runCollusionAttack(options);
     case "collusion-triple":
       return runTripleCollusionAttack(options);
+    case "trust-farming":
+      return runTrustFarmingAttack(options);
   }
 }
 

@@ -17,6 +17,7 @@
     "attack:bad-work": "node src/cli.ts attack bad-work",
     "attack:collusion": "node src/cli.ts attack collusion",
     "attack:collusion-triple": "node src/cli.ts attack collusion-triple",
+    "attack:trust-farming": "node src/cli.ts attack trust-farming",
     "attacks": "node src/cli.ts attacks"
   },
   "devDependencies": {

@@ -16,6 +16,7 @@ import {
 import type { Network, RegisterAgentInput } from "./network.ts";
 import type { AgentRecord, DeliveryFail, DeliveryResult, OwnerAuthorization, OwnerRecord, Skill } from "./types.ts";
 import { PolicyError } from "./errors.ts";
+import { deepFreeze, toPlain } from "./plain.ts";
 
 export interface OwnerAuthPayload {
   ownerId: string;
@@ -218,10 +219,18 @@ export function sendMessage(
 ): DeliveryResult {
   const agent = net.agents.get(agentId);
   if (!agent) return { ok: false, code: "unknown_agent", error: "Unknown agent" };
+  // Boundary rule: copy the body into plain data and freeze it BEFORE signing.
+  // Getters run once here; signing, verification and every later read use this snapshot.
+  let plainBody: unknown;
+  try {
+    plainBody = deepFreeze(toPlain(body));
+  } catch (error) {
+    return { ok: false, code: "malformed", error: `Message body is not plain data: ${error instanceof Error ? error.message : "invalid value"}` };
+  }
   const envelope = signEnvelope(agent.privateKey, {
     from: agentId,
     type,
-    body,
+    body: plainBody,
     now: options.now ?? net.now(),
     ttlMs: options.ttlMs ?? 2 * 60 * 1000,
   });

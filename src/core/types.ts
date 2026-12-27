@@ -57,6 +57,8 @@ export interface AgentRecord extends AgentProfile {
   stopped: boolean;
   /** Timeline sequence number of the latest stop, used to tell "stopped before" from "stopped during" a task. */
   stoppedSeq?: number;
+  /** Failed trainee co-checks. An agent with any failure is barred from trainee selection. */
+  traineeFailures?: number;
   busyTaskId: string | null;
   behavior?: AgentBehavior;
   attackRole?: string;

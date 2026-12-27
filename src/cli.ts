@@ -9,6 +9,7 @@ import {
   runBadWorkAttack,
   runCollusionAttack,
   runTripleCollusionAttack,
+  runTrustFarmingAttack,
   ATTACK_IDS,
   isAttackId,
   type AttackReport,
@@ -152,6 +153,7 @@ async function commandAttacks(): Promise<number> {
     "bad-work": () => runBadWorkAttack(),
     collusion: () => runCollusionAttack(),
     "collusion-triple": () => runTripleCollusionAttack(),
+    "trust-farming": () => runTrustFarmingAttack(),
   };
   console.log(`\nLIPAT · ATTACK SUITE · ${modeFromEnv(process.env).label}\n${rule("═")}`);
   for (const id of ATTACK_IDS) {
@@ -172,6 +174,7 @@ Usage:
   npm run attack:bad-work         Attack 3: subtle wrong solution
   npm run attack:collusion        Variant 4: writer + checker collusion (now held, then blocked)
   npm run attack:collusion-triple Attack 5: all three collude (honest gap that still passes)
+  npm run attack:trust-farming   Attack 6: fresh accounts under different owners try to farm trust
   npm test                        Run all tests
   npm run typecheck               TypeScript check (no emit)
 

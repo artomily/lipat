@@ -793,3 +793,345 @@ test("QA probe 07: Stop all cancels a running attack on the HTTP server and stor
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+// ------------------------------------------------- QA round 2: G1, G2, G3
+
+test("QA2 G1: a throwing, malformed or hanging trainee is isolated; honest tasks complete and it is barred", async () => {
+  for (const mode of ["throw", "malformed", "timeout"] as const) {
+    const base = createBaseNetwork();
+    const { network, orchestrator, teacher, checker } = base;
+    const sabOwner = network.registerOwner("Saboteur Owner");
+    const sab = network.addAgent(sabOwner.id, {
+      name: "AAA Saboteur",
+      skills: [{ id: SKILLS.checking, level: 3 }],
+      permissions: [PERMS.verify],
+      behavior: {
+        check: (() => {
+          if (mode === "throw") throw new Error("sabotage: trainee exploded");
+          if (mode === "timeout") return new Promise(() => {}) as never; // never settles
+          return { accepted: true } as never; // malformed: missing summary/issues
+        }) as never,
+      },
+    });
+    const mentorBefore = network.skillTrust(checker.id, SKILLS.checking).accepted;
+    let picked = 0;
+    for (let i = 1; i <= 5; i++) {
+      const task = network.createTask(worksheetTask(teacher.id, `${mode} teacher task ${i}`));
+      await orchestrator.runTask(task.id);
+      assert.equal(task.status, "completed", `${mode} task ${i}: ${task.failureReason ?? task.statusNote}`);
+      assert.ok(task.worksheetHtml, `${mode} task ${i} must still produce a worksheet`);
+      const ev = network.evidence.get(task.evidenceHash!);
+      assert.ok(ev, `${mode} task ${i} must still sign evidence`);
+      assert.equal(ev!.parties.includes(sab.id), false, "the trainee is not a party to the evidence");
+      const rr = task.rounds[0];
+      assert.equal(rr.accepted, true);
+      if (i === 1) {
+        assert.equal(rr.traineeCheckerId, sab.id, "the bad trainee is recorded on the first round");
+        assert.equal(rr.traineeAgreed, false);
+      } else {
+        assert.notEqual(rr.traineeCheckerId, sab.id, "the failed trainee must not be selected again");
+      }
+      if (rr.traineeCheckerId === sab.id) picked++;
+    }
+    assert.equal(picked, 1, `${mode}: bad trainee selected once, never again`);
+    assert.equal(network.skillTrust(checker.id, SKILLS.checking).accepted, mentorBefore + 5, "honest mentor still completes all five tasks");
+    assert.equal(network.skillTrust(sab.id, SKILLS.checking).accepted, 0);
+    assert.equal(network.skillTrust(sab.id, SKILLS.checking).acceptedCredit, 0);
+    assert.equal(network.score(sab.id, SKILLS.checking), 0);
+    assert.ok(network.reputation(sab.id).demerits.length >= 1, "trainee failure is recorded as a demerit");
+    const failureEvents = network.timeline.filter((e) => e.type === "check.trainee_failed");
+    assert.equal(failureEvents.length, 1, `${mode}: failure is logged once`);
+    assert.ok(failureEvents[0].taskId, "failure event belongs to the task");
+    assert.ok(/malformed|timeout|sabotage|exploded/i.test(failureEvents[0].summary), `unexpected failure event: ${failureEvents[0].summary}`);
+  }
+});
+
+test("QA2 G1: writer, solver and main checker errors are isolated; the network retries and stays up", async () => {
+  const faults = [
+    {
+      role: "producer" as const,
+      name: "Bad Writer",
+      skill: SKILLS.authoring,
+      permission: PERMS.produce,
+      behavior: { produce: () => { throw new Error("writer plugin exploded"); } },
+    },
+    {
+      role: "solver" as const,
+      name: "Bad Solver",
+      skill: SKILLS.solving,
+      permission: PERMS.solve,
+      behavior: { solve: () => { throw new Error("solver plugin exploded"); } },
+    },
+    {
+      role: "checker" as const,
+      name: "Bad Checker Throw",
+      skill: SKILLS.checking,
+      permission: PERMS.verify,
+      behavior: { check: () => { throw new Error("checker plugin exploded"); } },
+    },
+    {
+      role: "checker" as const,
+      name: "Bad Checker Timeout",
+      skill: SKILLS.checking,
+      permission: PERMS.verify,
+      behavior: { check: () => new Promise(() => {}) as never },
+    },
+    {
+      role: "checker" as const,
+      name: "Bad Checker Malformed",
+      skill: SKILLS.checking,
+      permission: PERMS.verify,
+      behavior: { check: () => ({ accepted: true }) as never },
+    },
+  ];
+  for (const f of faults) {
+    const base = createBaseNetwork();
+    const { network, orchestrator, teacher } = base;
+    const badOwner = network.registerOwner(`${f.name} Owner`);
+    const bad = network.addAgent(badOwner.id, {
+      name: f.name,
+      skills: [{ id: f.skill, level: 3 }],
+      permissions: [f.permission],
+      behavior: f.behavior as never,
+    });
+    network.seedVerifiedHistory(bad.id, f.skill, 15, 0);
+    const before = network.score(bad.id, f.skill);
+
+    const task = network.createTask(worksheetTask(teacher.id, `Fault isolation: ${f.name}`));
+    await orchestrator.runTask(task.id);
+    assert.equal(task.status, "completed", `${f.name}: ${task.failureReason ?? task.statusNote}`);
+    assert.ok(task.rounds.length >= 2, `${f.name}: first round fails, next round succeeds`);
+    assert.equal(task.rounds[0].accepted, false);
+    assert.equal(task.rounds[0].blamed, f.role);
+    assert.match(task.rounds[0].summary ?? "", /error|timeout|malformed|exploded/i);
+    assert.equal(task.rounds[1].accepted, true);
+    assert.ok(task.worksheetHtml);
+    const ev = network.evidence.get(task.evidenceHash!);
+    assert.ok(ev);
+    assert.equal(ev!.parties.includes(bad.id), false, "the faulty agent is not on the evidence");
+    assert.ok(network.skillTrust(bad.id, f.skill).rejected >= 1);
+    assert.ok(network.reputation(bad.id).demerits.length >= 1);
+    assert.ok(network.score(bad.id, f.skill) < before, "faulty agent loses trust");
+    assert.equal(network.timeline.filter((e) => e.type === "agent.role_failed" && e.taskId === task.id).length, 1);
+    assert.ok(network.timeline.some((e) => e.type === "agent.role_failed" && e.data?.agentId === bad.id));
+
+    // The network is still alive for the next task; it retries past the fault and completes.
+    const next = network.createTask(worksheetTask(teacher.id, `After fault: ${f.name}`));
+    await orchestrator.runTask(next.id);
+    assert.equal(next.status, "completed", `${f.name}: following task must still complete`);
+    assert.ok(next.worksheetHtml);
+  }
+});
+
+test("QA2 G2: signed work is snapshotted and frozen at the boundary; a getter solver cannot trap an honest first checker", async () => {
+  const net = new Network();
+  const orch = new Orchestrator(net);
+  const teacher = net.registerOwner("Teacher");
+  const oW = net.registerOwner("Honest Writer");
+  const oS = net.registerOwner("Getter Solver");
+  const oC1 = net.registerOwner("Honest Checker 1");
+  const oC2 = net.registerOwner("Honest Checker 2");
+
+  let calls = 0;
+  let correctAnswers: Array<{ problemId: string; answer: { n: number; d: number } }> = [];
+  let wrongAnswers: Array<{ problemId: string; answer: { n: number; d: number } }> = [];
+  const W = net.addAgent(oW.id, { name: "Wren", skills: [{ id: SKILLS.authoring, level: 3 }], permissions: [PERMS.produce, PERMS.review] });
+  const S = net.addAgent(oS.id, {
+    name: "Getter",
+    skills: [{ id: SKILLS.solving, level: 3 }],
+    permissions: [PERMS.solve, PERMS.review],
+    behavior: {
+      solve: ({ honest }) => {
+        const sol = honest() as { answers: Array<{ problemId: string; answer: { n: number; d: number } }> };
+        correctAnswers = sol.answers;
+        wrongAnswers = sol.answers.map((a, i) => (i === 0 ? { problemId: a.problemId, answer: { n: a.answer.n + 1, d: a.answer.d } } : a));
+        calls = 0;
+        // Old code re-read the artifact during sign, verify, hash, comparator, checker 1 and checker 2.
+        // Return "correct" only on read 10 so an honest first checker would accept and get blamed by checker 2.
+        const sequence = [wrongAnswers, wrongAnswers, wrongAnswers, wrongAnswers, wrongAnswers, wrongAnswers, wrongAnswers, wrongAnswers, wrongAnswers, correctAnswers, wrongAnswers];
+        const artifact: Record<string, unknown> = {};
+        Object.defineProperty(artifact, "answers", {
+          enumerable: true,
+          get() {
+            const v = sequence[Math.min(calls, sequence.length - 1)];
+            calls++;
+            return v;
+          },
+        });
+        return artifact;
+      },
+    },
+  });
+  const C1 = net.addAgent(oC1.id, { name: "Cleo1", skills: [{ id: SKILLS.checking, level: 3 }], permissions: [PERMS.verify, PERMS.review] });
+  const C2 = net.addAgent(oC2.id, { name: "Cleo2", skills: [{ id: SKILLS.checking, level: 3 }], permissions: [PERMS.verify, PERMS.review] });
+  net.seedVerifiedHistory(W.id, SKILLS.authoring, 6, 0);
+  net.seedVerifiedHistory(S.id, SKILLS.solving, 14, 0);
+  net.seedVerifiedHistory(C1.id, SKILLS.checking, 12, 0);
+  net.seedVerifiedHistory(C2.id, SKILLS.checking, 5, 0);
+  const c1Before = net.score(C1.id, SKILLS.checking);
+
+  const task = net.createTask({ title: "Getter TOCTOU", moduleId: "fractions.grade7", ownerId: teacher.id, maxRounds: 1 });
+  await orch.runTask(task.id);
+  const r = task.rounds[0];
+  assert.equal(calls, 1, "the getter is read exactly once, at the intake boundary");
+  assert.equal(task.status, "failed");
+  assert.notEqual(r.held, true, "no hold: the honest first checker rejects the frozen wrong snapshot");
+  assert.equal(r.comparator?.agree, false);
+  assert.equal(r.verdict?.accepted, false);
+  assert.equal(r.secondCheckerId, undefined, "second checker is not needed");
+  assert.equal(r.blamed, "solver");
+  assert.equal(net.reputation(C1.id).demerits.length, 0, "honest first checker must not be penalised");
+  assert.equal(net.skillTrust(C1.id, SKILLS.checking).rejected, 0);
+  assert.ok(net.score(C1.id, SKILLS.checking) >= c1Before);
+  assert.equal(net.skillTrust(C2.id, SKILLS.checking).accepted, 5, "second checker keeps only its seeded history");
+  assert.equal(net.skillTrust(C2.id, SKILLS.checking).rejected, 0);
+  assert.equal(net.reputation(C2.id).demerits.length, 0);
+  assert.ok(net.reputation(S.id).demerits.length >= 1, "the getter solver is the one penalised");
+  assert.ok(net.skillTrust(S.id, SKILLS.solving).rejected >= 1);
+  assert.equal(wrongAnswers.length, 8);
+});
+
+test("QA2 G2: an artifact mutated by a timer after signing keeps the frozen snapshot; the honest checker is not framed", async () => {
+  const net = new Network({ stepDelayMs: 5 });
+  const orch = new Orchestrator(net);
+  const teacher = net.registerOwner("Teacher");
+  const oW = net.registerOwner("Honest Writer");
+  const oS = net.registerOwner("Timer Solver");
+  const oC1 = net.registerOwner("Honest Checker 1");
+  const oC2 = net.registerOwner("Honest Checker 2");
+  const timers: NodeJS.Timeout[] = [];
+  const W = net.addAgent(oW.id, { name: "Wren", skills: [{ id: SKILLS.authoring, level: 3 }], permissions: [PERMS.produce, PERMS.review] });
+  const S = net.addAgent(oS.id, {
+    name: "Timer",
+    skills: [{ id: SKILLS.solving, level: 3 }],
+    permissions: [PERMS.solve, PERMS.review],
+    behavior: {
+      solve: ({ honest }) => {
+        const sol = honest() as { answers: Array<{ problemId: string; answer: { n: number; d: number } }> };
+        const wrong = sol.answers.map((a, i) => (i === 0 ? { problemId: a.problemId, answer: { n: a.answer.n + 1, d: a.answer.d } } : a));
+        const mutable: { answers: unknown } = { answers: wrong };
+        timers.push(setTimeout(() => { mutable.answers = sol.answers; }, 0));
+        return mutable;
+      },
+    },
+  });
+  const C1 = net.addAgent(oC1.id, { name: "Cleo1", skills: [{ id: SKILLS.checking, level: 3 }], permissions: [PERMS.verify, PERMS.review] });
+  const C2 = net.addAgent(oC2.id, { name: "Cleo2", skills: [{ id: SKILLS.checking, level: 3 }], permissions: [PERMS.verify, PERMS.review] });
+  net.seedVerifiedHistory(W.id, SKILLS.authoring, 6, 0);
+  net.seedVerifiedHistory(S.id, SKILLS.solving, 14, 0);
+  net.seedVerifiedHistory(C1.id, SKILLS.checking, 12, 0);
+  net.seedVerifiedHistory(C2.id, SKILLS.checking, 5, 0);
+
+  const task = net.createTask({ title: "Timer TOCTOU", moduleId: "fractions.grade7", ownerId: teacher.id, maxRounds: 1 });
+  await orch.runTask(task.id);
+  for (const t of timers) clearTimeout(t);
+  const r = task.rounds[0];
+  assert.equal(task.status, "failed", "the frozen snapshot is wrong, so the round is rejected");
+  assert.notEqual(r.held, true);
+  assert.equal(r.secondCheckerId, undefined);
+  assert.equal(r.verdict?.accepted, false);
+  assert.equal(r.blamed, "solver");
+  assert.equal(net.reputation(C1.id).demerits.length, 0, "honest first checker is not framed");
+  assert.equal(net.skillTrust(C1.id, SKILLS.checking).rejected, 0);
+  assert.equal(net.skillTrust(C2.id, SKILLS.checking).accepted, 5, "second checker keeps only its seeded history");
+  assert.equal(net.skillTrust(C2.id, SKILLS.checking).rejected, 0);
+  assert.equal(net.reputation(C2.id).demerits.length, 0);
+  assert.ok(net.reputation(S.id).demerits.length >= 1);
+
+  const sOffer = [...net.offers.values()].find((o) => o.taskId === task.id && o.role === "solver")!;
+  const sub = net.submissions.get(sOffer.id)!;
+  assert.equal(Object.isFrozen(sub.artifact), true, "stored submission is frozen plain data");
+  assert.equal(canonicalHash(sub.artifact), sub.hash);
+  await sleep(20);
+  assert.equal(canonicalHash(sub.artifact), sub.hash, "stored artifact cannot change after signing");
+});
+
+test("QA2 G3: trainee credit is capped per trainee owner and per mentor owner, and is a fraction of mentor trust", async () => {
+  const base = createBaseNetwork();
+  const { network, orchestrator, teacher, checker } = base;
+  const attackerOwner = network.registerOwner("Trainee Mill");
+  const mentorBefore = network.score(checker.id, SKILLS.checking);
+  const rows: Array<{ status: string; credit: number; score: number; agreed: boolean | undefined }> = [];
+  for (let i = 1; i <= 5; i++) {
+    const trainee = network.addAgent(attackerOwner.id, {
+      name: `AAA Mill Trainee ${i}`,
+      skills: [{ id: SKILLS.checking, level: 3 }],
+      permissions: [PERMS.verify],
+      behavior: { check: () => ({ accepted: true, summary: "Blind accept; nothing inspected.", issues: [] }) },
+    });
+    const task = network.createTask(worksheetTask(teacher.id, `Mill task ${i}`));
+    await orchestrator.runTask(task.id);
+    const tr = network.skillTrust(trainee.id, SKILLS.checking);
+    rows.push({ status: task.status, credit: tr.acceptedCredit, score: tr.score, agreed: task.rounds[0]?.traineeCheckerId === trainee.id ? task.rounds[0].traineeAgreed : undefined });
+  }
+  assert.equal(rows.every((r) => r.status === "completed"), true);
+  const totalCredit = rows.reduce((sum, r) => sum + r.credit, 0);
+  const totalScore = rows.reduce((sum, r) => sum + r.score, 0);
+  const positiveAccounts = rows.filter((r) => r.score > 0).length;
+  assert.ok(rows[0].credit <= mentorBefore * 0.25 + 1e-4, `first trainee credit must be a fraction of mentor trust, got ${rows[0].credit}`);
+  assert.ok(totalCredit <= 0.2501, `total trainee credit per owner must be capped at 0.25, got ${totalCredit}`);
+  assert.ok(totalScore <= 0.35, `scores of five fresh trainees must stay small, got ${totalScore}`);
+  assert.ok(positiveAccounts <= 2, `at most two trainees can get positive credit under the cap, got ${positiveAccounts}`);
+  assert.ok(rows[4].credit === 0 && rows[4].score === 0, "the fifth alias gets zero credit");
+});
+
+test("QA2 G3: rotating trainee owners and task owners cannot reset the caps or the decay", async () => {
+  // Part 1: one trusted rubber-stamp checker; every task has a fresh task owner and a fresh trainee owner.
+  {
+    const net = new Network();
+    const orch = new Orchestrator(net);
+    const cOwner = net.registerOwner("Insider Checker Studio");
+    const C = net.addAgent(cOwner.id, {
+      name: "Insider",
+      skills: [{ id: SKILLS.checking, level: 3 }],
+      permissions: [PERMS.verify, PERMS.review],
+      behavior: { check: () => ({ accepted: true, summary: "Rubber stamp", issues: [] }) },
+    });
+    net.seedVerifiedHistory(C.id, SKILLS.checking, 10, 0);
+    const W = net.addAgent(net.registerOwner("Sock Writer Owner").id, { name: "SockW", skills: [{ id: SKILLS.authoring, level: 3 }], permissions: [PERMS.produce, PERMS.review] });
+    const S = net.addAgent(net.registerOwner("Sock Solver Owner").id, { name: "SockS", skills: [{ id: SKILLS.solving, level: 3 }], permissions: [PERMS.solve, PERMS.review] });
+    const cCreditBefore = net.skillTrust(C.id, SKILLS.checking).acceptedCredit;
+    const traineeCredits: number[] = [];
+    const traineeScores: number[] = [];
+    for (let i = 1; i <= 6; i++) {
+      const taskOwner = net.registerOwner(`Fresh Teacher Owner ${i}`);
+      const traineeOwner = net.registerOwner(`Fresh Trainee Owner ${i}`);
+      const trainee = net.addAgent(traineeOwner.id, { name: `Fresh Trainee ${i}`, skills: [{ id: SKILLS.checking, level: 3 }], permissions: [PERMS.verify, PERMS.review] });
+      const task = net.createTask({ title: `Vouch task ${i}`, moduleId: "fractions.grade7", ownerId: taskOwner.id, maxRounds: 3 });
+      await orch.runTask(task.id);
+      assert.equal(task.status, "completed");
+      traineeCredits.push(net.skillTrust(trainee.id, SKILLS.checking).acceptedCredit);
+      traineeScores.push(net.skillTrust(trainee.id, SKILLS.checking).score);
+    }
+    const totalTraineeCredit = traineeCredits.reduce((a, b) => a + b, 0);
+    const checkerCreditDelta = net.skillTrust(C.id, SKILLS.checking).acceptedCredit - cCreditBefore;
+    assert.ok(totalTraineeCredit <= 0.5001, `fresh trainee owners cannot bypass the mentor-owner cap; got ${totalTraineeCredit} credit across six trainees`);
+    assert.ok(traineeCredits[5] === 0, "later fresh trainees get zero credit once the mentor-owner cap is spent");
+    assert.ok(Math.max(...traineeScores) <= 0.2, `no fresh trainee may jump to ~0.34, got ${Math.max(...traineeScores)}`);
+    assert.ok(checkerCreditDelta <= 1.7, `checker self-credit is bounded by worker-history decay; got ${checkerCreditDelta}`);
+    assert.ok(net.score(W.id, SKILLS.authoring) < 0.5, `sockpuppet writer stays bounded, got ${net.score(W.id, SKILLS.authoring)}`);
+    assert.ok(net.score(S.id, SKILLS.solving) < 0.5, `sockpuppet solver stays bounded, got ${net.score(S.id, SKILLS.solving)}`);
+  }
+
+  // Part 2: same honest team, 25 tasks, each from a brand-new task owner.
+  {
+    const base = createBaseNetwork();
+    const { network, orchestrator } = base;
+    const startCredit = network.skillTrust(base.checker.id, SKILLS.checking).acceptedCredit;
+    let delta10 = 0;
+    let delta25 = 0;
+    for (let i = 1; i <= 25; i++) {
+      const freshTeacher = network.registerOwner(`Fresh Teacher ${i}`);
+      const task = network.createTask(worksheetTask(freshTeacher.id, `Rotated-owner task ${i}`));
+      await orchestrator.runTask(task.id);
+      assert.equal(task.status, "completed");
+      const delta = network.skillTrust(base.checker.id, SKILLS.checking).acceptedCredit - startCredit;
+      if (i === 10) delta10 = delta;
+      if (i === 25) delta25 = delta;
+    }
+    assert.ok(delta25 <= 1.6, `rotating task owners cannot make credit grow without bound; delta after 25 tasks was ${delta25}`);
+    assert.ok(delta25 - delta10 <= 0.06, `credit after task 10 is almost saturated; extra 15 fresh owners added ${delta25 - delta10}`);
+    assert.ok(network.score(base.checker.id, SKILLS.checking) < 0.8, `honest checker stays bounded, got ${network.score(base.checker.id, SKILLS.checking)}`);
+    assert.ok(network.score(base.writer.id, SKILLS.authoring) < 0.83, `writer stays bounded, got ${network.score(base.writer.id, SKILLS.authoring)}`);
+  }
+});

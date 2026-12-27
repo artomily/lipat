@@ -50,6 +50,7 @@ export function discover(net: Network, input: DiscoverInput): DiscoveryRecord {
     else if (!sk.ok) reasons.push(`skill level ${sk.level} is below required ${req.minLevel}`);
     if (!agent.permissions.includes(req.permission)) reasons.push(`missing permission ${req.permission}`);
     if (input.maxTrust !== undefined && trust.score > input.maxTrust + 1e-12) reasons.push(`already has trust ${(trust.score * 100).toFixed(1)}%; this search is only for zero-trust trainees`);
+    if (input.maxTrust !== undefined && (agent.traineeFailures ?? 0) > 0) reasons.push("barred from trainee co-checks after a failed co-check");
     const eligible = reasons.length === 0;
     candidates.push({
       agentId: agent.id,
@@ -207,6 +208,7 @@ export function findTraineeChecker(net: Network, task: TaskRecord, round: number
   const candidates = [...net.agents.values()].filter((agent) => {
     if (ex.has(agent.id) || exOwners.has(agent.ownerId)) return false;
     if (agent.stopped) return false;
+    if ((agent.traineeFailures ?? 0) > 0) return false;
     if (agent.busyTaskId && agent.busyTaskId !== task.id) return false;
     if (!hasSkill(agent, req.skill, req.minLevel).ok) return false;
     if (!agent.permissions.includes(req.permission)) return false;

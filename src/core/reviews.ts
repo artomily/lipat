@@ -3,6 +3,7 @@
 import { canonicalHash, signObject, verifyObject, type SignedEnvelope } from "./crypto.ts";
 import { PolicyError } from "./errors.ts";
 import { DEMERIT_POINTS, MAX_PENALTY, penaltyFromDemerits, trustScore, wilsonLowerBound } from "./reputation.ts";
+import { deepFreeze, toPlain } from "./plain.ts";
 import type { Network } from "./network.ts";
 import type {
   AgentRecord,
@@ -63,12 +64,20 @@ export function reputation(net: Network, agentId: string): ReputationSummary {
   };
 }
 
+export const WORKER_HISTORY_DECAY = 0.75;
+export const TRAINEE_CREDIT_FACTOR = 0.25;
+export const TRAINEE_OWNER_CREDIT_CAP = 0.25;
+export const CHECKER_OWNER_VOUCH_CAP = 0.5;
+
 export interface CreditDecision {
-  /** Final credit in [0, 1]: checker trust × team discount × owner/task-giver discount. */
+  /** Raw credit before newcomer/trainee caps: checker trust × team × task-giver × worker-history discounts. */
   credit: number;
   checkerFactor: number;
   teamFactor: number;
   ownerFactor: number;
+  historyFactor: number;
+  /** Prior task outcomes for this worker (seeded fixtures are not counted). */
+  priorOutcomes: number;
   teamKey: string;
   ownerKey: string;
 }
@@ -78,20 +87,34 @@ function teamSignature(team: string[]): string {
 }
 
 /**
- * How much credit would this outcome earn?
+ * How much raw credit would this outcome earn?
  *   - A checker with no prior trust gives 0 credit ("no trust, no credit").
  *   - Credit is bounded by the checker's trust BEFORE the task.
- *   - Repeating the same participant group or the same task giver discounts it.
+ *   - Repeating the same participant group, the same task giver, or simply
+ *     doing more work all discount it. The worker-history factor means new
+ *     team keys or new task-owner keys cannot reset the decay.
+ *   - Newcomer/trainee vouch caps are applied by the orchestrator on top.
  */
 export function previewCredit(net: Network, input: { workerId: string; checkerTrustBefore: number; team: string[]; taskOwnerId: string }): CreditDecision {
   const teamKey = `${input.workerId}|team:${teamSignature([...input.team, input.workerId])}`;
   const ownerKey = `${input.workerId}|owner:${input.taskOwnerId}`;
   const teamRepeat = net.teamCounts.get(teamKey) ?? 0;
   const ownerRepeat = net.ownerCounts.get(ownerKey) ?? 0;
+  const priorOutcomes = net.workerOutcomeCounts.get(input.workerId) ?? 0;
   const checkerFactor = Math.max(0, Math.min(1, input.checkerTrustBefore));
   const teamFactor = 1 / (1 + teamRepeat);
   const ownerFactor = 1 / (1 + ownerRepeat);
-  return { credit: checkerFactor * teamFactor * ownerFactor, checkerFactor, teamFactor, ownerFactor, teamKey, ownerKey };
+  const historyFactor = WORKER_HISTORY_DECAY ** priorOutcomes;
+  return {
+    credit: checkerFactor * teamFactor * ownerFactor * historyFactor,
+    checkerFactor,
+    teamFactor,
+    ownerFactor,
+    historyFactor,
+    priorOutcomes,
+    teamKey,
+    ownerKey,
+  };
 }
 
 /** Remember that this worker was credited (or judged) with this team / task giver. Call once per outcome. */
@@ -109,7 +132,7 @@ export function recordOutcome(
   agentId: string,
   skillId: string,
   accepted: boolean,
-  meta: { taskId: string; reason: string; silent?: boolean; credit?: number; creditNote?: string },
+  meta: { taskId: string; reason: string; silent?: boolean; credit?: number; creditNote?: string; eventSummary?: string; countsForRepeat?: boolean },
 ): SkillTrust {
   const agent = net.agents.get(agentId);
   if (!agent) throw new PolicyError(`Unknown agent ${agentId}`);
@@ -125,14 +148,18 @@ export function recordOutcome(
     c.rejectedCredit += credit;
   }
   map.set(skillId, c);
+  if (meta.countsForRepeat !== false) {
+    net.workerOutcomeCounts.set(agentId, (net.workerOutcomeCounts.get(agentId) ?? 0) + 1);
+  }
   const trust = skillTrust(net, agentId, skillId);
   if (!meta.silent) {
     net.log(
       "reputation.outcome",
       { id: agentId, name: agent.name },
-      `Verified ${meta.reason}: ${accepted ? "accepted" : "rejected"} · ${skillId} trust ${(trust.score * 100).toFixed(1)}% · credit ${credit.toFixed(3)}`,
+      meta.eventSummary ??
+        `Verified ${meta.reason}: ${accepted ? "accepted" : "rejected"} · ${skillId} trust ${(trust.score * 100).toFixed(1)}% · credit ${credit.toFixed(3)}`,
       meta.creditNote ??
-        `An independent check marked this work ${accepted ? "correct" : "wrong"}. Trust uses the Wilson lower bound of credited outcomes; no stars are involved. Credit is bounded by the checker's prior trust and shrinks when the same team or task giver repeats.`,
+        `An independent check marked this work ${accepted ? "correct" : "wrong"}. Trust uses the Wilson lower bound of credited outcomes; no stars are involved. Credit is bounded by the checker's prior trust and shrinks when the same team, task giver, or worker repeats.`,
       meta.taskId,
       { agentId, skillId, accepted, credit, acceptedCount: c.accepted, rejectedCount: c.rejected, acceptedCredit: c.acceptedCredit, rejectedCredit: c.rejectedCredit, score: trust.score },
     );
@@ -174,14 +201,6 @@ function evidenceBase(c: Omit<EvidenceCertificate, "signatures"> | EvidenceCerti
     verdictHash: c.verdictHash,
     worksheetHash: c.worksheetHash,
   };
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value && typeof value === "object") {
-    for (const v of Object.values(value as Record<string, unknown>)) deepFreeze(v);
-    Object.freeze(value);
-  }
-  return value;
 }
 
 function checkSignatures(net: Network, cert: EvidenceCertificate): { reasons: string[]; parties: string[]; hash: string } {
@@ -281,21 +300,32 @@ function ledgerReasons(net: Network, cert: EvidenceCertificate): string[] {
   return reasons;
 }
 
-export function verifyEvidence(net: Network, cert: EvidenceCertificate): EvidenceVerification {
-  const sig = checkSignatures(net, cert);
-  const reasons = [...sig.reasons, ...ledgerReasons(net, cert)];
+function verifyEvidencePlain(net: Network, plainCert: EvidenceCertificate): EvidenceVerification {
+  const sig = checkSignatures(net, plainCert);
+  const reasons = [...sig.reasons, ...ledgerReasons(net, plainCert)];
   return { ok: reasons.length === 0, reasons, hash: sig.hash, parties: sig.parties };
 }
 
-function storeEvidence(net: Network, cert: EvidenceCertificate, silent: boolean): EvidenceRecord {
-  const { reasons, parties, hash } = checkSignatures(net, cert);
+/** Public check: snapshot the certificate once (getters run at most once), then verify the plain copy. */
+export function verifyEvidence(net: Network, cert: EvidenceCertificate): EvidenceVerification {
+  let plain: EvidenceCertificate;
+  try {
+    plain = toPlain(cert) as EvidenceCertificate;
+  } catch (error) {
+    return { ok: false, reasons: [`certificate is not plain data: ${error instanceof Error ? error.message : "invalid value"}`], hash: "", parties: [] };
+  }
+  return verifyEvidencePlain(net, plain);
+}
+
+function storeEvidence(net: Network, sealed: EvidenceCertificate, silent: boolean): EvidenceRecord {
+  const { reasons, parties, hash } = checkSignatures(net, sealed);
   if (reasons.length) throw new PolicyError(`Invalid evidence signatures: ${reasons.join("; ")}`);
   const existing = net.evidence.get(hash);
   if (existing) return existing;
-  // Clone, then freeze: later changes to the caller's object, or to the stored object, are impossible.
-  const frozen = deepFreeze(JSON.parse(JSON.stringify(cert)) as EvidenceCertificate);
-  const record: EvidenceRecord = deepFreeze({ hash, certificate: frozen, parties });
+  const frozenParties = Object.freeze([...parties]) as unknown as string[];
+  const record: EvidenceRecord = Object.freeze({ hash, certificate: sealed, parties: frozenParties });
   net.evidence.set(hash, record);
+  const cert = sealed;
   if (!silent) {
     const checkerCount = cert.participants.filter((p) => p.role === "checker").length;
     net.log(
@@ -310,16 +340,22 @@ function storeEvidence(net: Network, cert: EvidenceCertificate, silent: boolean)
   return record;
 }
 
-/** Public registration: only a certificate that matches a real completed task can be stored. */
+/** Public registration: snapshot once, verify the plain frozen copy, then store that same copy. */
 export function registerEvidence(net: Network, cert: EvidenceCertificate, silent = false): EvidenceRecord {
-  const check = verifyEvidence(net, cert);
+  let sealed: EvidenceCertificate;
+  try {
+    sealed = deepFreeze(toPlain(cert)) as EvidenceCertificate;
+  } catch (error) {
+    throw new PolicyError(`Invalid evidence certificate: not plain data (${error instanceof Error ? error.message : "invalid value"})`);
+  }
+  const check = verifyEvidencePlain(net, sealed);
   if (!check.ok) throw new PolicyError(`Invalid evidence certificate: ${check.reasons.join("; ")}`);
-  return storeEvidence(net, cert, silent);
+  return storeEvidence(net, sealed, silent);
 }
 
 /** Demo-fixture only: seed certificates are signed by the history owner and the agent. */
 function registerSeedEvidence(net: Network, cert: EvidenceCertificate): EvidenceRecord {
-  return storeEvidence(net, cert, true);
+  return storeEvidence(net, deepFreeze(toPlain(cert)) as EvidenceCertificate, true);
 }
 
 /** Demo fixture: past verified outcomes with real signed historical certificates. New agents start at 0. */
@@ -348,10 +384,10 @@ export function seedVerifiedHistory(net: Network, agentId: string, skillId: stri
       },
     };
     registerSeedEvidence(net, cert);
-    recordOutcome(net, agentId, skillId, true, { taskId: base.taskId, reason: "past work (seeded history)", silent: true, credit: 1 });
+    recordOutcome(net, agentId, skillId, true, { taskId: base.taskId, reason: "past work (seeded history)", silent: true, credit: 1, countsForRepeat: false });
   }
   for (let i = 0; i < rejected; i++) {
-    recordOutcome(net, agentId, skillId, false, { taskId: `seed-reject:${agentId}:${i + 1}`, reason: "past work (seeded history)", silent: true, credit: 1 });
+    recordOutcome(net, agentId, skillId, false, { taskId: `seed-reject:${agentId}:${i + 1}`, reason: "past work (seeded history)", silent: true, credit: 1, countsForRepeat: false });
   }
   const trust = skillTrust(net, agentId, skillId);
   net.log(

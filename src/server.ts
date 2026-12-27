@@ -237,7 +237,7 @@ function stateFor(session: Session, env: NodeJS.ProcessEnv): Json {
     })),
     reviews: net.reviewList(),
     creditModel: {
-      summary: "Trust = Wilson lower bound of credited outcomes minus demerits. Credit = checker trust before the task × team discount × same-task-giver discount. A checker with no prior trust gives zero credit.",
+      summary: "Trust = Wilson lower bound of credited outcomes minus demerits. Credit = checker trust before the task × team discount × same-task-giver discount × worker-history discount (0.75 per prior outcome). A checker with no prior trust gives zero credit. Newcomer and trainee credit is capped per checker owner and trainee owner.",
       roots: "Seeded agents are the roots of trust in this demo; the network relies on them.",
     },
     evidenceCount: net.evidence.size,

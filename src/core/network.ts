@@ -9,6 +9,7 @@
 import { generateKeyPair, type KeyPair, type SignedEnvelope } from "./crypto.ts";
 import { getPlugin } from "../plugins/index.ts";
 import { acceptContract, submitWork } from "./contracts.ts";
+import { deepFreeze, toPlain } from "./plain.ts";
 import { assignRole, discover, type AssignRoleInput, type DiscoverInput } from "./discovery.ts";
 import { PolicyError } from "./errors.ts";
 import {
@@ -105,9 +106,16 @@ export class Network {
   seeds: SeededRecord[] = [];
   outcomes = new Map<string, Map<string, OutcomeCount>>();
   demerits = new Map<string, Demerit[]>();
-  /** Repetition counters for the credit discount (same team / same task giver). */
+  /** Repetition counters for the credit discount (same team / same task giver / all prior outcomes). */
   teamCounts = new Map<string, number>();
   ownerCounts = new Map<string, number>();
+  workerOutcomeCounts = new Map<string, number>();
+  /** Vouch budget spent by each checker owner on first-time workers (credit, not count). */
+  vouchCreditByOwner = new Map<string, number>();
+  /** Vouch budget spent by each checker owner on trainee co-checks (separate from the worker budget). */
+  traineeVouchByOwner = new Map<string, number>();
+  /** Trainee credit spent by each trainee owner (credit, not count). */
+  traineeCreditByOwner = new Map<string, number>();
   historyOwnerId: string;
 
   seq = 0;
@@ -208,17 +216,25 @@ export class Network {
 
   /** The single entry point for every message, honest or malicious. */
   deliver(envelope: SignedEnvelope): DeliveryResult {
-    const checked = verifyMessage(this, envelope);
+    // Boundary rule: snapshot incoming envelopes into frozen plain data once.
+    // Signature checks and handlers only ever read this snapshot, never the caller's object again.
+    let plainEnvelope: SignedEnvelope;
+    try {
+      plainEnvelope = deepFreeze(toPlain(envelope)) as SignedEnvelope;
+    } catch (error) {
+      return { ok: false, code: "malformed", error: `Envelope is not plain data: ${error instanceof Error ? error.message : "invalid value"}` };
+    }
+    const checked = verifyMessage(this, plainEnvelope);
     if (!checked.ok) return checked.result;
-    switch (envelope.type) {
+    switch (plainEnvelope.type) {
       case "contract.accept":
-        return acceptContract(this, checked.agent, envelope, checked.hash);
+        return acceptContract(this, checked.agent, plainEnvelope, checked.hash);
       case "work.submit":
-        return submitWork(this, checked.agent, envelope, checked.hash);
+        return submitWork(this, checked.agent, plainEnvelope, checked.hash);
       case "review.submit":
-        return submitReviewMessage(this, checked.agent, envelope, checked.hash);
+        return submitReviewMessage(this, checked.agent, plainEnvelope, checked.hash);
       default:
-        return { ok: false, code: "unknown_type", error: `Unknown message type "${envelope.type}".` };
+        return { ok: false, code: "unknown_type", error: `Unknown message type "${plainEnvelope.type}".` };
     }
   }
 
@@ -250,7 +266,7 @@ export class Network {
     agentId: string,
     skillId: string,
     accepted: boolean,
-    meta: { taskId: string; reason: string; silent?: boolean; credit?: number; creditNote?: string },
+    meta: { taskId: string; reason: string; silent?: boolean; credit?: number; creditNote?: string; eventSummary?: string; countsForRepeat?: boolean },
   ): SkillTrust {
     return recordOutcome(this, agentId, skillId, accepted, meta);
   }
