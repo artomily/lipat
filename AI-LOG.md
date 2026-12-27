@@ -15,12 +15,12 @@ This log records what AI was actually used for while building Lipat, where it wa
   - A test asserted the solver's input contained no substring `answer`; it failed because the public instruction says “Write every answer…”. The public view was correct; the test was changed to check for JSON fields (`"answer"`, `"n"`) instead.
   - A test expected no trailing summary line in fake-review responses; adjusted the assertion rather than changing the response.
 
-### 2. First working core — commit `3f1beba`, 28 Dec 00:09 WIB
+### 2. First working core — commit `badce69`, 28 Dec 00:09 WIB
 
 - 32/32 of our own tests passed; typecheck clean; `npm run demo` and four attack commands ran (three attacks plus the then-passing writer + checker collusion variant).
 - This was reported to an AI coordinator agent (Claude). **Our test suite was too weak**: the first version had serious gaps that only independent QA found.
 
-### 3. Independent QA round 1 on `3f1beba` — 28 Dec 00:18 WIB
+### 3. Independent QA round 1 on `badce69` — 28 Dec 00:18 WIB
 
 QA reproduced five findings against our passing build:
 
@@ -30,7 +30,7 @@ QA reproduced five findings against our passing build:
 - **F4:** reviews required no permission.
 - **F5:** Stop all did not cancel a running web attack; stopping an agent before it was hired ended as `failed` instead of `stopped`.
 
-What changed in **`ebedbec`** (00:29 WIB, 48 tests):
+What changed in **`1f01930`** (00:29 WIB, 48 tests):
 
 - Owner-signed membership proof bound to the exact agent key, name, skills and permissions; owner registration is required.
 - Removed the spreading review-ring penalty. Only the signer of an invalid review is penalised; a different owner's fake review cannot lower the recipient's trust. (This changed fake-reviews: Lumen now loses 0.100 only from its own invalid self-review; sock puppets cost only themselves.)
@@ -44,7 +44,7 @@ What changed in **`ebedbec`** (00:29 WIB, 48 tests):
 - Demo got five bench candidates so every role has a real contest (2 eligible, missing permission, busy).
 - Added fixed tests for QA probes 01–07 in `tests/probes.test.ts`, and checked that all 12 original QA behaviours passed. **All 48 of our tests passed again — but they still did not test the next three gaps.**
 
-### 4. Independent QA round 2 on `ebedbec` — 28 Dec 00:41 WIB
+### 4. Independent QA round 2 on `1f01930` — 28 Dec 00:41 WIB
 
 QA confirmed F1–F5 fixed and found:
 
@@ -53,12 +53,12 @@ QA confirmed F1–F5 fixed and found:
 - **G3 (medium–high):** repetition discounts reset with fresh trainee keys or fresh task-owner keys. One mentor could mint unlimited trainees (~0.32–0.35 each); a trusted malicious checker plus fresh owners gained self-credit; 25 fresh task owners with the same honest team made trust grow harmonically.
 - **L1 (honest limit, no feature needed):** a new key resets old demerits and can re-enter the trainee queue, though it inherits no positive trust; name collision is flagged.
 
-What changed in **`a556846`** (01:07 WIB, 55 tests):
+What changed in **`c19c035`** (01:07 WIB, 55 tests):
 
 - **G1:** trainee failures (throw, malformed verdict, async/hanging response treated as timeout) are caught inside `coCheckTrainee`, logged as `check.trainee_failed`, give zero credit, one demerit and a permanent trainee bar; `round.traineeCheckerId` is recorded before the check starts so the failed trainee is visible. The task completes on the mentor's verdict. Writer, solver and main checker errors are converted to `RoleFault`: logged as `agent.role_failed`, rejected outcome with credit 0, one demerit, excluded for the next round, and the task retries with a replacement; the next task still runs. Plugin error is isolated; the network never goes down.
 - **G2:** `toPlain`/`deepFreeze` snapshot is taken once for message bodies in `send()` before signing and once for incoming envelopes in `deliver()`. The orchestrator now uses only the stored signed snapshots (`pSub.artifact`, `sSub.artifact`) for public view, comparator, first and second checkers, trainee and rendering. Evidence registration also snapshots once. Getter read count dropped from repeated reads to **1**; the honest first checker receives no demerit and is not framed in either the getter or timer test.
 - **G3:** added a worker-history factor `0.75 ^ prior outcomes` (seeds not counted); first-time workers are capped by a 0.50 total vouch budget per checker owner; trainees get `× 0.25` credit, capped at 0.25 per trainee owner and 0.50 per mentor owner (separate from the worker vouch budget). Results: five alias trainees under one owner now get total credit 0.25 and score sum 0.14 (was ~3.9 and 1.61); six fresh trainees with fresh owners get total credit 0.50, max score 0.117 (was ~0.349); checker self-credit delta 1.53 (was 2.13); 25 fresh task owners give credit delta 1.42 and saturate (+0.013 from task 10 to 25), was 3.02 and +0.39.
-- Added six fixed tests to `tests/probes.test.ts` for G1/G2/G3 and **ran them against `ebedbec`**: all six fail there while the 12 older probe tests still pass. This was verified with a separate temporary clone.
+- Added six fixed tests to `tests/probes.test.ts` for G1/G2/G3 and **ran them against `1f01930`**: all six fail there while the 12 older probe tests still pass. This was verified with a separate temporary clone.
 - Own testing mistake admitted: our earlier “trainee credit bounded by mentor trust” test only checked one trainee's credit against mentor trust and passed while unlimited fresh trainees could each claim the same full credit. The new tests check totals across owners/mentors instead.
 - Added `attack:trust-farming` as a CLI command, UI button and test. Fake-reviews wording was made explicit: Lumen loses trust only from its own invalid self-review; fake reviews sent by others cost only their signers and do not lower the target, deliberately preventing defamation.
 
@@ -70,28 +70,28 @@ What changed in **`a556846`** (01:07 WIB, 55 tests):
 - Docs were missing when the demo first told readers to “see README” — reported honestly by an AI coordinator agent (Claude); README, ONE-PAGER.md, AI-LOG.md and VIDEO-SCRIPT.md were added afterwards. Internal notes/QA reports/probes stayed outside the repo.
 - `out/` was already git-ignored and is not committed.
 
-### 6. QA round 3 on `a556846` — N-1, N-2, N-3, N-4, N-5; and round 4 on `f540114` — X1, X2, X3, X4, H1, D1
+### 6. QA round 3 on `c19c035` — N-1, N-2, N-3, N-4, N-5; and round 4 on `ff703c3` — X1, X2, X3, X4, H1, D1
 
 Independent QA kept testing after our own suite went green. Real findings and fixes:
 
-- **N-1 (critical):** a behavior returning an async-rejected Promise (trainee, main checker or producer) let Node exit 1 from an unhandled rejection after the task completed. Fix `06865f9`: `observeThenable` attaches a rejection handler in the same tick at every agent call site; no global `process.on('unhandledRejection')`. Separate-process tests verify exit 0 for direct and delayed rejections (fails on `a556846`).
-- **N-2 (high):** a malicious writer's unsupported prompt made an honest solver throw, and fault isolation blamed the solver. `f540114`: `plugin.validateAuthored` runs in the core on the frozen snapshot before solver/checker are hired; the writer is the producer fault. Probe-16 then showed writer 0.8952→0.7952, solver demerits 0, tasks complete.
-- **N-3 (high design gap):** after the earlier caps, honest newcomers had no way in, and a global mentor voucher pool could be burned. First fix in `f540114`: removed shared pools; first accepted outcome capped at 0.50 per worker; trainee credit ×0.25 with a 0.25 cap per trainee owner; fair owner/trial ordering; deterministic newcomer exploration for unseeded rookies. QA round 4 then found the exploration slot itself was unsafe (X1–X3), and the final `d756df0` restricts it to **one writer/solver seat in round 1** and demotes newcomer checkers to non-deciding shadows (no blame/demerit; credit only on matching the established checker). Current 20-task probe: honest newcomer writer/solver reach about 0.309, checker 0.132, never main checker; rooted agents stay 0.79–0.81.
-- **N-4 (low):** rejected-first could bypass the old voucher cap. `f540114` keys the 0.50 cap on the first accepted outcome; test fails on `a556846`.
-- **N-5 (low hardening):** `toPlain` accepted `__proto__`. `f540114` rejects `__proto__`, `constructor`, `prototype` at any depth; test fails on `a556846`.
-- **QA round 4 findings on `f540114`:**
-  - **X1 (critical):** three attacker rookies used exploration seats to fill writer, solver and checker together and pass a wrong key. `d756df0`: max one exploration seat per task, writer/solver only, round 1 only; checker role is never explored; any newcomer checker is a non-deciding shadow. Probe-21 on the fixed code: 4/4 tasks completed with correct audited sheets; bad writer's rounds are rejected and repaired.
-  - **X2 (high):** a newcomer checker could falsely reject honest work and demote Mira/Kira. `d756df0`: shadow disagreement/error never rejects, blames or gives demerits; only matching the established checker earns quarter-credit. Probe-22B: Mira rises 0.8048→0.8101 with 0 demerits; 10/10 tasks one round.
-  - **X3 (high):** alternating bad writer/solver rookies on rounds 1–3 failed 6/12 tasks. `d756df0`: exploration only round 1, one seat; failed rookie counted toward the 6-outcome trial limit; rounds 2/3 use established agents. Probe-22C: 12/12 completed, 0 failed.
+- **N-1 (critical):** a behavior returning an async-rejected Promise (trainee, main checker or producer) let Node exit 1 from an unhandled rejection after the task completed. Fix `bccc3d7`: `observeThenable` attaches a rejection handler in the same tick at every agent call site; no global `process.on('unhandledRejection')`. Separate-process tests verify exit 0 for direct and delayed rejections (fails on `c19c035`).
+- **N-2 (high):** a malicious writer's unsupported prompt made an honest solver throw, and fault isolation blamed the solver. `ff703c3`: `plugin.validateAuthored` runs in the core on the frozen snapshot before solver/checker are hired; the writer is the producer fault. Probe-16 then showed writer 0.8952→0.7952, solver demerits 0, tasks complete.
+- **N-3 (high design gap):** after the earlier caps, honest newcomers had no way in, and a global mentor voucher pool could be burned. First fix in `ff703c3`: removed shared pools; first accepted outcome capped at 0.50 per worker; trainee credit ×0.25 with a 0.25 cap per trainee owner; fair owner/trial ordering; deterministic newcomer exploration for unseeded rookies. QA round 4 then found the exploration slot itself was unsafe (X1–X3), and the final `913d10e` restricts it to **one writer/solver seat in round 1** and demotes newcomer checkers to non-deciding shadows (no blame/demerit; credit only on matching the established checker). Current 20-task probe: honest newcomer writer/solver reach about 0.309, checker 0.132, never main checker; rooted agents stay 0.79–0.81.
+- **N-4 (low):** rejected-first could bypass the old voucher cap. `ff703c3` keys the 0.50 cap on the first accepted outcome; test fails on `c19c035`.
+- **N-5 (low hardening):** `toPlain` accepted `__proto__`. `ff703c3` rejects `__proto__`, `constructor`, `prototype` at any depth; test fails on `c19c035`.
+- **QA round 4 findings on `ff703c3`:**
+  - **X1 (critical):** three attacker rookies used exploration seats to fill writer, solver and checker together and pass a wrong key. `913d10e`: max one exploration seat per task, writer/solver only, round 1 only; checker role is never explored; any newcomer checker is a non-deciding shadow. Probe-21 on the fixed code: 4/4 tasks completed with correct audited sheets; bad writer's rounds are rejected and repaired.
+  - **X2 (high):** a newcomer checker could falsely reject honest work and demote Mira/Kira. `913d10e`: shadow disagreement/error never rejects, blames or gives demerits; only matching the established checker earns quarter-credit. Probe-22B: Mira rises 0.8048→0.8101 with 0 demerits; 10/10 tasks one round.
+  - **X3 (high):** alternating bad writer/solver rookies on rounds 1–3 failed 6/12 tasks. `913d10e`: exploration only round 1, one seat; failed rookie counted toward the 6-outcome trial limit; rounds 2/3 use established agents. Probe-22C: 12/12 completed, 0 failed.
   - **X4 (known limit, no new mechanism):** free identities can pre-register 30 rookies and take all 11 exploration seats (probe-22A), leaving 3 honest newcomers at 0; max attacker 0.2338 vs Nadia 0.7965. Documented in README and ONE-PAGER.
   - **H1 (known limit):** honest exploration newcomers rise then stall after 6 outcomes (~0.31 writer/solver, ~0.13 checker vs bench 0.65–0.71); a no-seed network still deadlocks at 0 credit. Documented.
   - **D1:** stale trust-farming report text was updated to the final rules (one round-1 writer/solver exploration seat, shadow checker never deciding, per-worker 0.50 first-accepted cap, 0.25 per newcomer owner, no shared pool).
-- Tests in `tests/probes.test.ts` grew to 27 (64 total). Verified by running against old clones: six G1/G2/G3 tests fail on `ebedbec`; six QA3/QA4 tests (N-1, N-2, N-3, N-4, N-5) fail on `a556846`; three QA5 tests (X1/X2/X3) fail on `f540114`.
+- Tests in `tests/probes.test.ts` grew to 27 (64 total). Verified by running against old clones: six G1/G2/G3 tests fail on `1f01930`; six QA3/QA4 tests (N-1, N-2, N-3, N-4, N-5) fail on `c19c035`; three QA5 tests (X1/X2/X3) fail on `ff703c3`.
 - Own testing mistakes that matter: the first trainee-credit test only compared one trainee to mentor trust and missed unlimited aliases; the first exploration rule incremented parity per role and let one seat be abused in later rounds; QA caught both. The fixes were validated by re-running QA probes 21 and 22 against the new code.
 
-### 7. QA round 5 on `d756df0` — accepted; documentation-only limits
+### 7. QA round 5 on `913d10e` — accepted; documentation-only limits
 
-QA's final retest accepted the seeded core (`d756df0`) with no further mandatory core changes. What remained was documentation honesty, which we applied in the UI/README/ONE-PAGER/script commit (no core code changed after `d756df0`):
+QA's final retest accepted the seeded core (`913d10e`) with no further mandatory core changes. What remained was documentation honesty, which we applied in the UI/README/ONE-PAGER/script commit (no core code changed after `913d10e`):
 
 - **Seedless networks are unsafe and unsupported.** Probe-26: honest team completes 10/10 with all scores 0; with attacker agents named `AAA Writer/Solver/Checker`, zero-trust tie-break selects them and they pass a wrong sheet. The UI, server and CLI always use `createBaseNetwork()` with seeded roots; no seedless product mode exists. README and ONE-PAGER state this explicitly; unit tests build custom networks only for core rules.
 - **Final numbers used everywhere:** X4 (30 attacker rookies vs 3 honest newcomers, 12 tasks): 11/11 exploration seats (producer 6, solver 5, checker 0) and 12/12 shadow seats taken by attackers; honest newcomers 0 seats, scores 0/0/0; attacker max 0.2338 vs Nadia 0.7965. H1 (20 tasks): writer 0.3094, solver 0.3095, checker 0.1324 vs seeded bench 0.6468–0.8143. Shadow factory (10/25/50 owners, 2N tasks): total credit 2.3202/5.8167/11.6442, max per alias 0.1246, zero main-checker picks, Nadia 0.7852. Blind-agree shadow probe max 0.1305, mathematical ceiling 0.1324.
@@ -103,7 +103,7 @@ QA's final retest accepted the seeded core (`d756df0`) with no further mandatory
 
 - **One-page and PDF.** ONE-PAGER.md was cut from 1,186 words to 550 tokens (526 prose words) with the requested structure; finding codes, commit hashes and number series moved here and to README. ONE-PAGER.pdf was rendered as A4 from the same text with Chromium print-to-PDF and checked with `pdfinfo` (1 page, A4) and a page image; the smallest type is 9.5–10pt.
 - **Internal role names.** References to internal coordinator/QA names were replaced in README, ONE-PAGER and AI-LOG with “an AI coordinator agent (Claude)” and “a separate AI QA agent”. The code is still plainly credited to an AI coding agent under the owner's direction.
-- **Generator defect found in a mobile screenshot.** The screenshot showed “Write 2/3 in lowest terms” — already simplest. Cause: the easy-prompt fallback when `p >= q` returned the constant `2/3`. Fixed only `src/plugins/fractions.ts` (`00600f9`): simplification is now always built as `(p*k)/(q*k)` with `p < q` and `k ∈ {2,3}`. Added a bulk test over 500 generated sheets checking every simplification prompt has a common factor > 1, every subtraction is non-negative, no duplicate prompt within a sheet, and mix 3/3/2 (65 tests total). No other core code was changed after `d756df0`.
+- **Generator defect found in a mobile screenshot.** The screenshot showed “Write 2/3 in lowest terms” — already simplest. Cause: the easy-prompt fallback when `p >= q` returned the constant `2/3`. Fixed only `src/plugins/fractions.ts` (`8f99900`): simplification is now always built as `(p*k)/(q*k)` with `p < q` and `k ∈ {2,3}`. Added a bulk test over 500 generated sheets checking every simplification prompt has a common factor > 1, every subtraction is non-negative, no duplicate prompt within a sheet, and mix 3/3/2 (65 tests total). No other core code was changed after `913d10e`.
 - **Video script.** Rewritten to 80 seconds and ≤170 narration words, short sentences for a non-native speaker, showing only impersonation, writer + checker collusion and triple collusion; the other attacks are mentioned briefly.
 - **CODE-WALKTHROUGH.md** (Indonesian, max 2 pages) was added only to the external hackathon folder, not the repo.
 

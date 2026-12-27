@@ -1,4 +1,4 @@
-// Fixed regression tests for the independent QA probes on commit 3f1beba.
+// Fixed regression tests for the independent QA probes on commit badce69.
 // Each test mirrors one probe: owner impersonation, replay, fake certificates,
 // sybil trust farming, permissions, stop matrix and server attack stop.
 import { test } from "node:test";

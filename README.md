@@ -316,7 +316,7 @@ Notes reported by the attacks themselves:
   - **N-5** (QA4): snapshot rejects `__proto__`, `constructor`, `prototype` at any depth;
   - **X1/X2/X3** (QA5): three malicious rookies cannot take all roles; only one exploration seat per task, round 1 only, never for checker; malicious shadow checker never rejects/blames/demerits; alternating bad rookies still leave all 12 honest tasks completed with established agents.
 
-Verified by running tests against older commits: the six G1/G2/G3 tests fail on `ebedbec`; the six QA3/QA4 tests (N-1, N-2, two N-3, N-3/N-4, N-5) fail on `a556846`; the three QA5 tests (X1, X2, X3) fail on `f540114`. `tests/probes.test.ts` has 27 tests in total (65 across the suite).
+Verified by running tests against older commits: the six G1/G2/G3 tests fail on `1f01930`; the six QA3/QA4 tests (N-1, N-2, two N-3, N-3/N-4, N-5) fail on `c19c035`; the three QA5 tests (X1, X2, X3) fail on `ff703c3`. `tests/probes.test.ts` has 27 tests in total (65 across the suite).
 
 ---
 
