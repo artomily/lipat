@@ -290,6 +290,8 @@ export interface TaskRecord {
   maxRounds: number;
   /** Timeline sequence at task start, for detecting agents stopped mid-task before hire. */
   startSeq?: number;
+  /** At most one newcomer exploration seat may be used per task (round 1 only). */
+  explorationUsed?: boolean;
   rounds: RoundRecord[];
   discoveries: DiscoveryRecord[];
   worksheetHtml?: string;

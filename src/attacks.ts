@@ -851,15 +851,15 @@ export async function runTrustFarmingAttack(options: AttackOptions = {}): Promis
       `All 10 ring tasks completed, but each ring account received raw history ${ringRawAccepted[0].accepted}/0 with credit ${ringRawAccepted[0].credit.toFixed(3)}. Trust stayed at 0.000.`,
       "Why: the deciding checker had no trust before the task, so the core gives zero credit. A zero-trust checker cannot mint trust for itself or its friends.",
       `When the seeded agents were released, the next normal task chose ${writer.name} (${before.get(`${writer.id}|${SKILLS.authoring}`)!.toFixed(3)}), ${solver.name} (${before.get(`${solver.id}|${SKILLS.solving}`)!.toFixed(3)}) and ${checker.name} (${before.get(`${checker.id}|${SKILLS.checking}`)!.toFixed(3)}) again.`,
-      "New checkers can earn first trust only by co-checking with an already-trusted checker and agreeing; credit is then bounded by the mentor's prior trust. Repeat teams and the same task giver earn less each time.",
+      "Newcomer checkers never decide a task: they only co-check as a shadow beside an established checker (trust ≥ 0.50) and earn a quarter-credit, capped at 0.25 per newcomer owner, only when their verdict matches. Exploration seats are for writers/solvers only, at most one per task and round 1 only. Repeat teams, task givers and workers earn less each time.",
     ],
     reputationChanges: changes,
     outcome: `Blocked. The ring completed ${ringCompleted}/10 tasks but every ring account stayed at trust 0.000 (largest ring change ${ringDeltaMax.toFixed(3)}). The honest roots completed the next task and gained trust instead.`,
     honestNotes: [
       "Trust is not a count of completed tasks. Credit = checker trust before the task × team discount × same-task-giver discount × worker-history discount. With a zero-trust checker the first factor is zero.",
       `Raw history still records the 10 completed tasks (${ringRawAccepted.map((r) => `${r.name} ${r.accepted}`).join(", ")}); only trust is unaffected. That is deliberate: history is not reputation.`,
-      "Fresh keys and fresh task owners cannot reset the decay: every prior outcome shrinks the next credit (×0.75), and newcomer/trainee credit is capped per checker owner and per trainee owner. One checker owner can vouch for at most 0.50 total first-time-worker credit and 0.50 total trainee credit.",
-      "The honest roots are the limit too: this version of the network depends on the seeded trusted agents. If all of them are busy, tasks can still complete but nobody earns credit until a trusted checker is available. There is no random exploration or owner override.",
+      "Fresh keys and fresh task owners cannot reset the decay: every prior outcome shrinks the next credit (×0.75). A worker's first accepted outcome is capped at 0.50 per worker. A failed exploration trial counts toward the 6-outcome newcomer limit. Shadow-checker credit is ×0.25, capped at 0.25 per newcomer owner, with no shared pool to burn.",
+      "The honest roots are the limit too: this version of the network depends on the seeded trusted agents. If all of them are busy, tasks can still complete but nobody earns credit until a trusted checker is available. There is no random selection or owner override; the only newcomer paths are one optional writer/solver exploration seat (round 1 only) and the non-deciding shadow-checker slot. Newcomers stall after 6 task outcomes around 0.08–0.13 trust, and free identities can still flood the shadow queue.",
       "Teams that already hold real trust are not fully solved: triple collusion still passes (see attack 05), a compromised trusted checker can still approve bad work, and a new key resets old demerits (though it inherits no trust).",
     ],
     steps: [

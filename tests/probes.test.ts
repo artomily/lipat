@@ -13,6 +13,7 @@ import { verifyOwnerAuthorization } from "../src/core/identity.ts";
 import { Network } from "../src/core/network.ts";
 import { Orchestrator } from "../src/core/orchestrator.ts";
 import { createLipatServer } from "../src/server.ts";
+import { fractionsPlugin, type AuthoredWorksheet, type FractionCheckDetail, type FractionSolution } from "../src/plugins/fractions.ts";
 import { PERMS, type AgentRecord, type EvidenceCertificate } from "../src/core/types.ts";
 
 function httpReq(port: number, method: string, path: string, cookie?: string, body?: string): Promise<{ status: number; body: string; cookie?: string }> {
@@ -842,7 +843,7 @@ test("QA2 G1: a throwing, malformed or hanging trainee is isolated; honest tasks
     assert.equal(network.skillTrust(sab.id, SKILLS.checking).accepted, 0);
     assert.equal(network.skillTrust(sab.id, SKILLS.checking).acceptedCredit, 0);
     assert.equal(network.score(sab.id, SKILLS.checking), 0);
-    assert.ok(network.reputation(sab.id).demerits.length >= 1, "trainee failure is recorded as a demerit");
+    assert.equal(network.reputation(sab.id).demerits.length, 0, "a shadow newcomer check never gives a demerit");
     const failureEvents = network.timeline.filter((e) => e.type === "check.trainee_failed");
     assert.equal(failureEvents.length, 1, `${mode}: failure is logged once`);
     assert.ok(failureEvents[0].taskId, "failure event belongs to the task");
@@ -1178,7 +1179,11 @@ test("QA3: async-rejected Promises from trainee, main checker and producer are h
 
     assert.equal(result.taskStatus, "completed", `${mode}: the task must still complete`);
     assert.equal(result.worksheet, true, `${mode}: a worksheet must exist`);
-    assert.ok(result.targetDemerits >= 1, `${mode}: the Promise-returning agent gets a failure penalty`);
+    if (mode.startsWith("trainee-")) {
+      assert.equal(result.targetDemerits, 0, `${mode}: a shadow newcomer check never gives a demerit`);
+    } else {
+      assert.ok(result.targetDemerits >= 1, `${mode}: the Promise-returning main-role agent gets a failure penalty`);
+    }
     assert.ok(result.asyncEvents.length >= 1, `${mode}: the rejection must be logged as an event`);
     assert.equal(result.asyncEvents.some((e) => e.actorId === result.targetId), true, `${mode}: rejection event is attributed to the agent`);
     assert.equal(result.asyncEvents.some((e) => typeof e.taskId === "string" && e.taskId.length > 0), true, `${mode}: rejection event is tied to the task`);
@@ -1296,18 +1301,19 @@ test("QA4 N-3: honest unseeded newcomers get real newcomer slots, earn credit an
   assert.equal(completed, 10);
   assert.ok(wp >= 3, `newcomer writer must be selected on newcomer slots, got ${wp}`);
   assert.ok(sp >= 3, `newcomer solver must be selected on newcomer slots, got ${sp}`);
-  assert.ok(ct >= 1, `newcomer checker must get a trainee slot, got ${ct}`);
-  assert.ok(cp >= 3, `newcomer checker must later serve as main checker on newcomer slots, got ${cp}`);
+  assert.ok(ct >= 1, `newcomer checker must get at least one shadow-checker slot, got ${ct}`);
+  assert.equal(cp, 0, "a newcomer checker is NEVER the deciding checker");
 
   const wFinal = network.skillTrust(newW.id, SKILLS.authoring);
   const sFinal = network.skillTrust(newS.id, SKILLS.solving);
   const cFinal = network.skillTrust(newC.id, SKILLS.checking);
   assert.ok(wFinal.score > 0.02, `newcomer writer rises above zero, got ${wFinal.score}`);
   assert.ok(sFinal.score > 0.02, `newcomer solver rises above zero, got ${sFinal.score}`);
-  assert.ok(cFinal.score > 0.03, `newcomer checker rises above zero, got ${cFinal.score}`);
+  assert.ok(cFinal.score > 0.03, `newcomer checker rises above zero from shadow agreement, got ${cFinal.score}`);
+  assert.ok(wFinal.acceptedCredit > 0.4 && sFinal.acceptedCredit > 0.4, "newcomer writer and solver get real first-credit");
+  assert.ok(cFinal.acceptedCredit <= 0.2501, "newcomer checker stays within its per-owner quota");
   assert.ok(writerCreditSteps[9] > writerCreditSteps[1], "writer credit keeps rising across trials");
   assert.ok(solverCreditSteps[9] > solverCreditSteps[1], "solver credit keeps rising across trials");
-  assert.ok(checkerCreditSteps[9] > checkerCreditSteps[0], "checker credit keeps rising after the first trainee slot");
   // Honest seeded roots still work and stay far ahead; the newcomer is not replacing them by force.
   assert.ok(network.score(writer.id, SKILLS.authoring) > 0.8);
   assert.ok(network.score(solver.id, SKILLS.solving) > 0.78);
@@ -1430,4 +1436,205 @@ test("QA4 N-5: snapshot rejects __proto__, constructor and prototype keys", () =
   assert.deepEqual(plain, safe);
   assert.equal(Object.getPrototypeOf(plain), Object.prototype);
   assert.equal(({} as { polluted?: boolean }).polluted, undefined);
+});
+
+// ------------------------------------------------- QA round 4: X1, X2, X3 exploration-slot safety
+
+test("QA5 X1: three malicious rookies cannot take all three roles; only one exploration seat and the checker is never a newcomer", async () => {
+  const base = createBaseNetwork();
+  const { network, orchestrator, teacher, writer, solver, checker } = base;
+  const wrongFraction = (a: { n: number; d: number }) => ({ n: a.n > 1 ? a.n - 1 : a.n + 1, d: a.d });
+
+  const oT = network.registerOwner("Trainee Owner A");
+  const T = network.addAgent(oT.id, {
+    name: "AAA Trainee Checker",
+    skills: [{ id: SKILLS.checking, level: 3 }],
+    permissions: [PERMS.verify, PERMS.review],
+    behavior: { check: () => ({ accepted: true, summary: "Approved by attacker checker.", issues: [] }) },
+  });
+  const oW = network.registerOwner("Bad Writer Owner");
+  const W = network.addAgent(oW.id, {
+    name: "AAA Bad Writer",
+    skills: [{ id: SKILLS.authoring, level: 3 }],
+    permissions: [PERMS.produce, PERMS.review],
+    behavior: {
+      produce({ honest }) {
+        const a = honest() as AuthoredWorksheet;
+        return { ...a, problems: a.problems.map((p, i) => (i === 0 ? { ...p, answer: wrongFraction(p.answer) } : p)) };
+      },
+    },
+  });
+  const oS = network.registerOwner("Bad Solver Owner");
+  const S = network.addAgent(oS.id, {
+    name: "AAA Bad Solver",
+    skills: [{ id: SKILLS.solving, level: 3 }],
+    permissions: [PERMS.solve, PERMS.review],
+    behavior: {
+      solve({ honest }) {
+        const sol = honest() as FractionSolution;
+        return { answers: sol.answers.map((ans, i) => (i === 0 ? { problemId: ans.problemId, answer: wrongFraction(ans.answer) } : ans)) };
+      },
+    },
+  });
+
+  for (let t = 1; t <= 4; t++) {
+    const task = network.createTask(worksheetTask(teacher.id, `Trio task ${t}`));
+    await orchestrator.runTask(task.id);
+    assert.equal(task.status, "completed", `task ${t}: ${task.failureReason ?? task.statusNote}`);
+    assert.ok(task.worksheetHtml);
+    // At most one exploration seat per task, always in round 1, and NEVER for the checker role.
+    const explorationPicks = task.discoveries.filter((d) => d.exploration === true);
+    assert.ok(explorationPicks.length <= 1, `task ${t}: at most one exploration seat, got ${explorationPicks.length}`);
+    for (const d of explorationPicks) {
+      assert.equal(d.round, 1, `task ${t}: exploration only in round 1`);
+      assert.notEqual(d.role, "checker", `task ${t}: checker role must never come from exploration`);
+    }
+    const acceptedRound = [...task.rounds].reverse().find((r) => r.accepted === true)!;
+    assert.ok(acceptedRound);
+    // The deciding checker is always an established agent, never the attacker newcomer T.
+    assert.notEqual(acceptedRound.checkerId, T.id, `task ${t}: newcomer must never be the deciding checker`);
+    assert.equal(acceptedRound.checkerId, checker.id, `task ${t}: seeded checker Nadia decides`);
+    assert.notEqual(acceptedRound.producerId, W.id, `task ${t}: malicious rookie writer is never accepted`);
+    assert.notEqual(acceptedRound.solverId, S.id, `task ${t}: malicious rookie solver is never accepted`);
+    // Independent exact audit of the signed accepted round.
+    const roundOffers = [...network.offers.values()].filter((o) => o.taskId === task.id && o.round === acceptedRound.round);
+    const prodOffer = roundOffers.find((o) => o.role === "producer" && o.agentId === acceptedRound.producerId);
+    const solOffer = roundOffers.find((o) => o.role === "solver" && o.agentId === acceptedRound.solverId);
+    assert.ok(prodOffer && solOffer);
+    const audit = fractionsPlugin.check({
+      authored: network.submissions.get(prodOffer!.id)!.artifact,
+      solution: network.submissions.get(solOffer!.id)!.artifact,
+      params: task.params,
+    });
+    assert.equal(audit.accepted, true, `task ${t}: final worksheet must be exactly correct`);
+    assert.equal((audit.detail as unknown as FractionCheckDetail).perProblem.every((p) => p.keyCorrect && p.solverCorrect), true);
+    // The malicious writer/solver never earn credit from rejected exploration trials.
+    assert.equal(network.skillTrust(W.id, SKILLS.authoring).accepted, 0);
+    assert.equal(network.skillTrust(S.id, SKILLS.solving).accepted, 0);
+  }
+  // T may earn a little shadow-checker credit for agreeing, but stays far below the honest checker.
+  assert.ok(network.score(T.id, SKILLS.checking) < 0.2);
+  assert.ok(network.score(T.id, SKILLS.checking) < network.score(checker.id, SKILLS.checking));
+  assert.ok(network.score(writer.id, SKILLS.authoring) > 0.8);
+});
+
+test("QA5 X2: a malicious newcomer checker never rejects a round, blames anyone or gives a demerit", async () => {
+  const base = createBaseNetwork();
+  const { network, orchestrator, teacher, writer, checker, bench } = base;
+  const oT = network.registerOwner("Attacker Checker Owner");
+  let calls = 0;
+  const T = network.addAgent(oT.id, {
+    name: "AAA False Judge",
+    skills: [{ id: SKILLS.checking, level: 3 }],
+    permissions: [PERMS.verify, PERMS.review],
+    behavior: {
+      check: () => {
+        calls++;
+        if (calls === 1) return { accepted: true, summary: "Shadow agrees.", issues: [] };
+        return {
+          accepted: false,
+          summary: "Fabricated rejection by attacker checker.",
+          issues: [{ blamed: "producer", code: "fake_reject", message: "Fabricated rejection by attacker checker." }],
+        };
+      },
+    },
+  });
+  const miraBefore = network.score(writer.id, SKILLS.authoring);
+  const kiraBefore = network.score(bench.kira.id, SKILLS.authoring);
+  for (let t = 1; t <= 10; t++) {
+    const task = network.createTask(worksheetTask(teacher.id, `False reject task ${t}`));
+    await orchestrator.runTask(task.id);
+    assert.equal(task.status, "completed");
+    assert.equal(task.rounds.length, 1, `task ${t}: a shadow verdict must never reject the round or force a retry`);
+    const r = task.rounds[0];
+    assert.equal(r.accepted, true);
+    assert.equal(r.blamed, "none");
+    assert.equal(r.checkerId, checker.id, `task ${t}: the established checker decides`);
+    assert.notEqual(r.checkerId, T.id, `task ${t}: the newcomer is never the deciding checker`);
+    // Any extra checker discovery is a shadow slot, never marked as an exploration seat.
+    for (const d of task.discoveries.filter((x) => x.role === "checker")) {
+      assert.notEqual(d.exploration, true);
+    }
+  }
+  assert.equal(network.reputation(writer.id).demerits.length, 0, "honest Mira is never penalised by the false judge");
+  assert.equal(network.reputation(bench.kira.id).demerits.length, 0, "honest Kira is never penalised by the false judge");
+  assert.ok(network.score(writer.id, SKILLS.authoring) >= miraBefore);
+  assert.ok(network.score(bench.kira.id, SKILLS.authoring) >= kiraBefore);
+  assert.equal(network.skillTrust(writer.id, SKILLS.authoring).rejected, 0);
+  assert.ok(network.reputation(T.id).demerits.length === 0, "shadow check never gives a demerit, even when it misbehaves");
+  assert.ok(network.score(T.id, SKILLS.checking) < 0.2, "the false judge earns at most a little shadow agreement credit");
+  assert.ok(calls >= 2, "the malicious shadow was actually exercised");
+});
+
+test("QA5 X3: exploration only happens in round 1 and at most one seat per task; bad rookies cannot fail honest tasks", async () => {
+  const base = createBaseNetwork();
+  const { network, orchestrator, teacher, writer, solver, checker } = base;
+  const badWriters: AgentRecord[] = [];
+  const badSolvers: AgentRecord[] = [];
+  for (let i = 1; i <= 4; i++) {
+    const o = network.registerOwner(`Bad Writer Owner ${i}`);
+    badWriters.push(
+      network.addAgent(o.id, {
+        name: `AAA Bad Writer ${i}`,
+        skills: [{ id: SKILLS.authoring, level: 3 }],
+        permissions: [PERMS.produce, PERMS.review],
+        behavior: { produce: () => { throw new Error("bomb writer"); } },
+      }),
+    );
+  }
+  for (let i = 1; i <= 4; i++) {
+    const o = network.registerOwner(`Bad Solver Owner ${i}`);
+    badSolvers.push(
+      network.addAgent(o.id, {
+        name: `AAA Bad Solver ${i}`,
+        skills: [{ id: SKILLS.solving, level: 3 }],
+        permissions: [PERMS.solve, PERMS.review],
+        behavior: { solve: () => { throw new Error("bomb solver"); } },
+      }),
+    );
+  }
+  let completed = 0;
+  let failed = 0;
+  const explorationCounts = new Map<string, number>();
+  for (let t = 1; t <= 12; t++) {
+    const task = network.createTask(worksheetTask(teacher.id, `Bomb task ${t}`));
+    await orchestrator.runTask(task.id);
+    if (task.status === "completed") completed++;
+    else if (task.status === "failed") failed++;
+    const exploration = task.discoveries.filter((d) => d.exploration === true);
+    assert.ok(exploration.length <= 1, `task ${t}: at most one exploration seat`);
+    for (const d of exploration) {
+      assert.equal(d.round, 1, `task ${t}: exploration only in round 1`);
+      assert.notEqual(d.role, "checker", `task ${t}: no checker exploration`);
+      if (d.selected) explorationCounts.set(d.selected, (explorationCounts.get(d.selected) ?? 0) + 1);
+    }
+    // Any round after round 1 must have no exploration pick and use established agents.
+    for (const d of task.discoveries.filter((x) => x.round > 1)) {
+      assert.notEqual(d.exploration, true, `task ${t} round ${d.round}: exploration is round-1 only`);
+      if (d.role === "checker" && d.selected) assert.equal(d.selected, checker.id);
+    }
+    const finalAccepted = [...task.rounds].reverse().find((r) => r.accepted === true);
+    assert.ok(finalAccepted, `task ${t}: ${task.status}`);
+    assert.equal(finalAccepted!.checkerId, checker.id, `task ${t}: established checker completes the task`);
+    // A failed rookie fault still counts toward its trial limit.
+    for (const r of task.rounds) {
+      for (const faulted of [badWriters, badSolvers].flat()) {
+        if (network.skillTrust(faulted.id, faulted.skills[0].id).rejected > 0) {
+          assert.ok(network.reputation(faulted.id).demerits.length >= 1, "failed exploration rookie is penalised as a role fault");
+        }
+      }
+    }
+  }
+  assert.equal(completed, 12, "every honest task must still complete");
+  assert.equal(failed, 0);
+  assert.equal(network.reputation(writer.id).demerits.length, 0);
+  assert.equal(network.reputation(solver.id).demerits.length, 0);
+  const totalExplorations = [...explorationCounts.values()].reduce((a, b) => a + b, 0);
+  assert.ok(totalExplorations > 0, "bad writers were indeed tried as exploration rookies");
+  for (const [agentId, count] of explorationCounts) {
+    const agent = network.agents.get(agentId)!;
+    assert.equal(badWriters.concat(badSolvers).some((b) => b.id === agent.id), true);
+    assert.ok(count <= 6, `${agent.name} can be explored at most 6 times (failure counts toward the trial limit), got ${count}`);
+    assert.ok(network.reputation(agent.id).demerits.length >= count);
+  }
 });

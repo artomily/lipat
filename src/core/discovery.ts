@@ -22,9 +22,15 @@ export interface DiscoverInput {
   excludeOwners?: string[];
   /** Trainee co-checks only consider agents at or below this trust score (0 = zero-trust newcomers). */
   maxTrust?: number;
-  /** Set by assignRole for every second normal hire: prefer an eligible rookie if there is one. */
+  /** Exploration seat: only ever passed for writer/solver in round 1, at most once per task. */
   exploreSlot?: boolean;
-  /** Fair trainee ordering: the candidate chosen by findTraineeChecker is pinned here. */
+  /**
+   * Shadow checker search: the candidate is a newcomer who co-checks beside an
+   * established checker. It is never the deciding checker and never counts as
+   * the task's exploration seat.
+   */
+  shadowSlot?: boolean;
+  /** Fair shadow ordering: the candidate chosen by findTraineeChecker is pinned here. */
   preferAgentId?: string;
 }
 
@@ -36,6 +42,7 @@ export interface AssignRoleInput {
   exclude?: string[];
   excludeOwners?: string[];
   maxTrust?: number;
+  shadowSlot?: boolean;
   preferAgentId?: string;
 }
 
@@ -61,9 +68,17 @@ export function discover(net: Network, input: DiscoverInput): DiscoveryRecord {
     if (sk.level === null) reasons.push(`missing skill ${req.skill}`);
     else if (!sk.ok) reasons.push(`skill level ${sk.level} is below required ${req.minLevel}`);
     if (!agent.permissions.includes(req.permission)) reasons.push(`missing permission ${req.permission}`);
-    if (input.maxTrust !== undefined && trust.score > input.maxTrust + 1e-12) reasons.push(`already has trust ${(trust.score * 100).toFixed(1)}%; this search is only for zero-trust trainees`);
-    if (input.maxTrust !== undefined && (agent.traineeFailures ?? 0) > 0) reasons.push("barred from trainee co-checks after a failed co-check");
-    if (input.maxTrust !== undefined && ownerTraineeCredit >= TRAINEE_OWNER_CREDIT_CAP - 1e-12) reasons.push("trainee owner credit quota already used");
+    if (input.shadowSlot) {
+      if ((agent.seededOutcomes ?? 0) > 0) reasons.push("not a newcomer (has seeded history)");
+      const outcomes = net.workerOutcomeCounts.get(agent.id) ?? 0;
+      if (outcomes >= ROOKIE_TRIAL_LIMIT) reasons.push(`newcomer trial limit reached (${outcomes}/${ROOKIE_TRIAL_LIMIT})`);
+      if ((agent.traineeFailures ?? 0) > 0) reasons.push("barred from shadow co-checks after a failed co-check");
+      if (ownerTraineeCredit >= TRAINEE_OWNER_CREDIT_CAP - 1e-12) reasons.push("newcomer owner credit quota already used");
+    } else if (input.maxTrust !== undefined) {
+      if (trust.score > input.maxTrust + 1e-12) reasons.push(`already has trust ${(trust.score * 100).toFixed(1)}%; this search is only for zero-trust trainees`);
+      if ((agent.traineeFailures ?? 0) > 0) reasons.push("barred from trainee co-checks after a failed co-check");
+      if (ownerTraineeCredit >= TRAINEE_OWNER_CREDIT_CAP - 1e-12) reasons.push("trainee owner credit quota already used");
+    }
     const eligible = reasons.length === 0;
     candidates.push({
       agentId: agent.id,
@@ -87,11 +102,10 @@ export function discover(net: Network, input: DiscoverInput): DiscoveryRecord {
 
   let winner: DiscoveryCandidate | null = eligible[0] ?? null;
   let exploration = false;
-  if (input.exploreSlot && eligible.length > 0) {
-    // Newcomer exploration slot: only unseeded agents with fewer than ROOKIE_TRIAL_LIMIT task outcomes.
-    // For the checker role, only rookies that already have positive trust (e.g. a trainee graduate);
-    // zero-trust checkers are handled through the trainee co-check path instead.
-    const rookies = eligible.filter((c) => isRookie(c.agentId) && (input.role !== "checker" || c.score > 1e-12));
+  if (input.exploreSlot && input.role !== "checker" && eligible.length > 0) {
+    // Newcomer exploration seat: writer or solver only, unseeded, fewer than
+    // ROOKIE_TRIAL_LIMIT task outcomes. The checker is NEVER chosen here.
+    const rookies = eligible.filter((c) => isRookie(c.agentId));
     if (rookies.length > 0) {
       rookies.sort(
         (a, b) =>
@@ -135,15 +149,15 @@ export function discover(net: Network, input: DiscoverInput): DiscoveryRecord {
       for (const loser of losers) {
         loser.reasons = ["eligible, but lower trust", `trust ${(loser.score * 100).toFixed(1)}% vs selected ${(winner.score * 100).toFixed(1)}%`];
       }
-      if (input.maxTrust !== undefined) {
-        winner.reasons[0] = "selected by fair trainee-slot order (owner without trainee credit first, fewest trials, oldest registration)";
+      if (input.shadowSlot || input.maxTrust !== undefined) {
+        winner.reasons[0] = "selected for the newcomer shadow-checker slot (owner without trainee credit first, fewest trials, oldest registration)";
       }
       const loserText = losers.length
         ? ` Beat ${losers.map((l) => `${l.name} (${(l.score * 100).toFixed(1)}%)`).join(", ")}.`
         : " No other agent was eligible.";
       reason =
-        input.maxTrust !== undefined
-          ? `Trainee co-check slot: selected ${winner.name} for checker (trust ${(winner.score * 100).toFixed(1)}%).`
+        input.shadowSlot || input.maxTrust !== undefined
+          ? `Newcomer shadow checker slot: selected ${winner.name} to co-check beside an established checker (trust ${(winner.score * 100).toFixed(1)}%). Its verdict never decides, blames or penalises.`
           : `Selected ${winner.name} for ${input.role}: trust ${(winner.score * 100).toFixed(1)}% in ${req.skill}, level ${winner.skillLevel}, permission ${req.permission} present, available.${loserText}`;
     }
   } else {
@@ -227,13 +241,26 @@ export function assignRole(net: Network, input: AssignRoleInput): { discovery: D
     }
   }
 
-  // Every 2nd normal hire per role (indices 1, 3, 5, …) is reserved for a rookie
-  // when an eligible unseeded newcomer exists. Trainee searches (maxTrust set) do not count.
+  // Exploration seats:
+  //  - round 1 only, writer/solver only, NEVER the checker;
+  //  - at most ONE exploration seat per task;
+  //  - every 2nd normal hire per role is due, and a due role that lost the seat
+  //    to the other role keeps its turn pending for the next task.
+  // Shadow-checker searches and maxTrust searches do not count as normal hires.
+  const isNormalHire = input.shadowSlot !== true && input.maxTrust === undefined;
   const hireIndex = net.roleHireCounts.get(input.role) ?? 0;
   let exploreSlot = false;
-  if (input.maxTrust === undefined) {
+  if (isNormalHire) {
     net.roleHireCounts.set(input.role, hireIndex + 1);
-    exploreSlot = hireIndex % ROOKIE_SLOT_EVERY === ROOKIE_SLOT_EVERY - 1;
+    const due = hireIndex % ROOKIE_SLOT_EVERY === ROOKIE_SLOT_EVERY - 1 || net.roleExplorePending.get(input.role) === true;
+    if (input.round === 1 && input.role !== "checker" && due) {
+      if (!task.explorationUsed) {
+        exploreSlot = true;
+        net.roleExplorePending.set(input.role, false);
+      } else {
+        net.roleExplorePending.set(input.role, true);
+      }
+    }
   }
 
   const discovery = discover(net, {
@@ -244,9 +271,11 @@ export function assignRole(net: Network, input: AssignRoleInput): { discovery: D
     exclude: [...exclude],
     excludeOwners: [...excludeOwners],
     maxTrust: input.maxTrust,
+    shadowSlot: input.shadowSlot,
     exploreSlot,
     preferAgentId: input.preferAgentId,
   });
+  if (discovery.exploration) task.explorationUsed = true;
   const stoppedOnly = (c: DiscoveryCandidate) => c.reasons.length === 1 && c.reasons[0] === "stopped by human";
   const startSeq = task.startSeq ?? Number.MAX_SAFE_INTEGER;
 
@@ -272,7 +301,12 @@ export function assignRole(net: Network, input: AssignRoleInput): { discovery: D
   return { discovery, offer };
 }
 
-/** Is there a zero-trust checker eligible to co-check with a trusted checker? */
+/**
+ * Find a newcomer checker eligible for the SHADOW slot beside an established
+ * checker. The shadow's verdict never decides, blames or penalises.
+ * Candidates are unseeded rookies with fewer than ROOKIE_TRIAL_LIMIT task
+ * outcomes, no failed shadow checks, and a trainee owner quota left.
+ */
 export function findTraineeChecker(net: Network, task: TaskRecord, round: number, exclude: string[], excludeOwners: string[]): AgentRecord | null {
   const plugin = getPlugin(task.moduleId);
   if (!plugin) return null;
@@ -283,12 +317,14 @@ export function findTraineeChecker(net: Network, task: TaskRecord, round: number
   const candidates = [...net.agents.values()].filter((agent) => {
     if (ex.has(agent.id) || exOwners.has(agent.ownerId)) return false;
     if (agent.stopped) return false;
+    if ((agent.seededOutcomes ?? 0) > 0) return false;
+    if ((net.workerOutcomeCounts.get(agent.id) ?? 0) >= ROOKIE_TRIAL_LIMIT) return false;
     if ((agent.traineeFailures ?? 0) > 0) return false;
     if (agent.busyTaskId && agent.busyTaskId !== task.id) return false;
     if (!hasSkill(agent, req.skill, req.minLevel).ok) return false;
     if (!agent.permissions.includes(req.permission)) return false;
     if ((net.traineeCreditByOwner.get(agent.ownerId) ?? 0) >= TRAINEE_OWNER_CREDIT_CAP - 1e-12) return false;
-    return net.skillTrust(agent.id, req.skill).score <= 1e-12;
+    return true;
   });
   // Fair trainee slot: owners with no trainee credit yet go first, then fewest prior
   // trainee trials, then oldest registration. A trainee mill cannot burn another owner's

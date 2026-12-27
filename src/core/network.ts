@@ -112,9 +112,11 @@ export class Network {
   workerOutcomeCounts = new Map<string, number>();
   /** Trainee credit spent by each trainee owner (credit, not count). */
   traineeCreditByOwner = new Map<string, number>();
-  /** Fair rotation for trainee slots and newcomer exploration. */
+  /** Fair rotation for shadow-checker slots and newcomer exploration. */
   traineeTrials = new Map<string, number>();
   roleHireCounts = new Map<string, number>();
+  /** A role whose exploration turn was postponed because another role used the task's single seat. */
+  roleExplorePending = new Map<string, boolean>();
   historyOwnerId: string;
 
   seq = 0;

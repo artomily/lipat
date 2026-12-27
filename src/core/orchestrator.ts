@@ -682,7 +682,7 @@ export class Orchestrator {
         requestedBy: task.ownerId,
         exclude,
         excludeOwners,
-        maxTrust: 0,
+        shadowSlot: true,
         preferAgentId: candidate.id,
       });
       if (!pick.offer) return undefined;
@@ -701,15 +701,20 @@ export class Orchestrator {
       const signed = this.signedVerdict(sub);
       const agreed = signed.accepted === mentor.verdict.accepted;
       roundRec.traineeAgreed = agreed;
+      if (!agreed) {
+        // A shadow disagreement never blames, fails the round or adds a demerit.
+        // It does count as one trial toward the newcomer's trial limit.
+        net.workerOutcomeCounts.set(trainee.id, (net.workerOutcomeCounts.get(trainee.id) ?? 0) + 1);
+      }
       net.log(
         "check.trainee",
         { id: trainee.id, name: trainee.name },
-        `Trainee checker ${trainee.name} co-checked with ${mentor.agent.name}: ${agreed ? "agreed" : "disagreed"} (${signed.accepted ? "accepted" : "rejected"})`,
+        `Shadow newcomer checker ${trainee.name} co-checked with ${mentor.agent.name}: ${agreed ? "agreed" : "disagreed"} (${signed.accepted ? "accepted" : "rejected"})`,
         agreed
-          ? "A zero-trust checker can earn its first reputation only by co-checking with a checker who was already trusted before the task and reaching the same accept/reject decision. Its credit is a quarter of the normal formula, capped per trainee owner; slots go first to owners without trainee credit."
-          : "The trainee reached a different decision from the trusted mentor, so it earns no credit. The mentor's verdict still decides the task.",
+          ? "A shadow newcomer checker earns credit only when its accept/reject call matches the established checker's decision. Credit is a quarter of the normal formula, capped per newcomer owner; the established checker's verdict still decides the task."
+          : "The shadow checker disagreed with the established checker. Its verdict is ignored: the round does not fail, nobody is blamed, no demerit is given, and it earns no credit. This counts as one trial toward its newcomer limit.",
         task.id,
-        { round, traineeId: trainee.id, mentorId: mentor.agent.id, agreed, mentorTrustBefore: mentor.trustBefore },
+        { round, traineeId: trainee.id, mentorId: mentor.agent.id, agreed, mentorTrustBefore: mentor.trustBefore, shadow: true },
       );
       return { agent: trainee, offer, sub, verdict: signed, agreed, mentorTrustBefore: mentor.trustBefore };
     } catch (error) {
@@ -720,23 +725,16 @@ export class Orchestrator {
       if (trainee) {
         if (offer && (offer.status === "offered" || offer.status === "accepted" || offer.status === "submitted")) offer.status = "failed";
         trainee.traineeFailures = (trainee.traineeFailures ?? 0) + 1;
-        const checkerSkill = plugin.roles.checker.skill;
-        net.recordOutcome(trainee.id, checkerSkill, false, {
-          taskId: task.id,
-          reason: `trainee co-check error (round ${round})`,
-          credit: 0,
-          eventSummary: `Trainee checker ${trainee.name} failed co-check: rejected outcome · credit 0.000`,
-          creditNote:
-            "Failed trainee co-check: no credit, one demerit point, and the agent is barred from future trainee co-checks. The task continues with the mentor's verdict.",
-        });
-        net.addDemerit(trainee.id, 1, `Failed trainee co-check: ${short}`, task.id);
+        // The failed trial counts toward the trial limit, but there is NO demerit, NO rejected outcome,
+        // no blame and no credit for a shadow newcomer checker.
+        net.workerOutcomeCounts.set(trainee.id, (net.workerOutcomeCounts.get(trainee.id) ?? 0) + 1);
         net.log(
           "check.trainee_failed",
           { id: trainee.id, name: trainee.name },
-          `Trainee checker ${trainee.name} failed co-check with ${mentor.agent.name}: ${short}`,
-          "Trainee failures are isolated: the mentor's verdict still decides the task, the trainee earns no credit, gets a demerit, and is barred from future trainee co-checks. The task keeps running.",
+          `Shadow newcomer checker ${trainee.name} failed co-check with ${mentor.agent.name}: ${short}`,
+          "Shadow failures are isolated: the established checker's verdict still decides the task. The newcomer earns no credit, gets no demerit, is barred from future shadow checks, and this counts as one trial toward its newcomer limit. The task keeps running.",
           task.id,
-          { round, traineeId: trainee.id, mentorId: mentor.agent.id, error: short },
+          { round, traineeId: trainee.id, mentorId: mentor.agent.id, error: short, shadow: true },
         );
       }
       return undefined;
