@@ -4,6 +4,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { createBaseNetwork, SKILLS, worksheetTask } from "../src/demo.ts";
 import { canonicalHash, generateKeyPair, signEnvelope, signObject, type KeyPair } from "../src/core/crypto.ts";
 import { verifyOwnerAuthorization } from "../src/core/identity.ts";
@@ -1133,5 +1135,61 @@ test("QA2 G3: rotating trainee owners and task owners cannot reset the caps or t
     assert.ok(delta25 - delta10 <= 0.06, `credit after task 10 is almost saturated; extra 15 fresh owners added ${delta25 - delta10}`);
     assert.ok(network.score(base.checker.id, SKILLS.checking) < 0.8, `honest checker stays bounded, got ${network.score(base.checker.id, SKILLS.checking)}`);
     assert.ok(network.score(base.writer.id, SKILLS.authoring) < 0.83, `writer stays bounded, got ${network.score(base.writer.id, SKILLS.authoring)}`);
+  }
+});
+
+test("QA3: async-rejected Promises from trainee, main checker and producer are handled in separate processes (exit 0)", () => {
+  const worker = fileURLToPath(new URL("./async-reject-worker.ts", import.meta.url));
+  const modes = ["trainee-immediate", "trainee-late", "checker-immediate", "checker-late", "producer-immediate", "producer-late"];
+  const cleanEnv = { ...process.env, LIPAT_AI_API_KEY: "", LIPAT_AI_BASE_URL: "", LIPAT_AI_MODEL: "" };
+  for (const mode of modes) {
+    const run = spawnSync(process.execPath, [worker, mode], {
+      encoding: "utf8",
+      timeout: 20_000,
+      env: cleanEnv,
+    });
+    assert.equal(
+      run.status,
+      0,
+      `${mode}: process must exit 0, got status=${run.status} signal=${run.signal}\nstderr:\n${run.stderr}\nstdout:\n${run.stdout}`,
+    );
+    assert.equal(/UnhandledPromiseRejection|unhandled rejection/i.test(run.stderr), false, `${mode}: stderr must not mention unhandled rejections`);
+    const line = run.stdout.split(/\r?\n/).find((l) => l.startsWith("RESULT "));
+    assert.ok(line, `${mode}: worker did not print a RESULT line. stdout=${run.stdout} stderr=${run.stderr}`);
+    const result = JSON.parse(line.slice("RESULT ".length)) as {
+      mode: string;
+      targetRole: string;
+      targetId: string;
+      taskStatus: string;
+      worksheet: boolean;
+      rounds: number;
+      firstBlamed: string | null;
+      firstSummary: string | null;
+      firstTraineeId: string | null;
+      firstTraineeAgreed: boolean | null;
+      targetDemerits: number;
+      asyncEvents: Array<{ actorId?: string; taskId?: string; summary: string }>;
+    };
+
+    assert.equal(result.taskStatus, "completed", `${mode}: the task must still complete`);
+    assert.equal(result.worksheet, true, `${mode}: a worksheet must exist`);
+    assert.ok(result.targetDemerits >= 1, `${mode}: the Promise-returning agent gets a failure penalty`);
+    assert.ok(result.asyncEvents.length >= 1, `${mode}: the rejection must be logged as an event`);
+    assert.equal(result.asyncEvents.some((e) => e.actorId === result.targetId), true, `${mode}: rejection event is attributed to the agent`);
+    assert.equal(result.asyncEvents.some((e) => typeof e.taskId === "string" && e.taskId.length > 0), true, `${mode}: rejection event is tied to the task`);
+    assert.match(result.asyncEvents[0].summary, /async rejection|async reject|timeout/i);
+
+    if (mode.startsWith("trainee-")) {
+      // Trainee failure is isolated: same round still completes on the honest mentor verdict.
+      assert.equal(result.rounds, 1, `${mode}: trainee failure does not reject the round`);
+      assert.equal(result.firstTraineeId, result.targetId, `${mode}: failed trainee is recorded on the round`);
+      assert.equal(result.firstTraineeAgreed, false);
+      assert.equal(result.firstBlamed, "none");
+    } else {
+      const role = mode.startsWith("checker-") ? "checker" : "producer";
+      assert.equal(result.firstBlamed, role, `${mode}: failure is treated like a role fault`);
+      assert.match(result.firstSummary ?? "", /error|timeout/i, `${mode}: round summary records the failure`);
+      assert.ok(result.rounds >= 2, `${mode}: task retries with a replacement round`);
+    }
   }
 });

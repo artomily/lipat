@@ -12,7 +12,7 @@
 import { makeTeacherNote, modeFromEnv } from "../ai.ts";
 import { canonicalHash, signObject } from "./crypto.ts";
 import { findTraineeChecker } from "./discovery.ts";
-import { isThenable } from "./plain.ts";
+import { observeThenable } from "./plain.ts";
 import { Network, PolicyError, StopError, TaskFailure } from "./network.ts";
 import {
   CHECKER_OWNER_VOUCH_CAP,
@@ -445,13 +445,31 @@ export class Orchestrator {
   private roleStep<T>(role: Role, agent: AgentRecord, offer: OfferRecord, round: number, fn: () => T): T {
     try {
       const value = fn();
-      if (isThenable(value)) throw new Error("timeout: async or hanging response is not supported");
+      const task = this.network.tasks.get(offer.taskId);
+      // Attach a rejection handler in this same tick, even though the value is treated as a timeout failure.
+      if (observeThenable(value, (reason) => this.noteLateAsyncRejection(task, agent, role, reason))) {
+        throw new Error("timeout: async or hanging response is not supported");
+      }
       return value;
     } catch (error) {
       if (error instanceof StopError) throw error;
       if (error instanceof RoleFault) throw error;
       throw new RoleFault(role, agent, offer, round, errorMessage(error));
     }
+  }
+
+  /** Record a rejection from a Promise/thenable that an agent returned. Never throws. */
+  private noteLateAsyncRejection(task: TaskRecord | undefined, agent: AgentRecord, role: Role, reason: unknown): void {
+    const message = reason instanceof Error ? reason.message : String(reason);
+    const short = message.length > 180 ? `${message.slice(0, 177)}…` : message;
+    this.network.log(
+      "agent.async_rejection",
+      { id: agent.id, name: agent.name },
+      `Caught async rejection from ${capLabel(role)} ${agent.name}: ${short}`,
+      "The call-site boundary attached this rejection handler in the same tick as the Promise was returned, so it can never become an unhandled rejection. The async response was already treated as a timeout-style failure for this role; the process and network stay up.",
+      task?.id,
+      { taskId: task?.id, role, agentId: agent.id, error: short },
+    );
   }
 
   /** CORE RULE 4: isolate a writer/solver/checker error, penalise once, exclude and retry next round. */
@@ -510,7 +528,10 @@ export class Orchestrator {
       () => plugin.check({ authored, solution, params: task.params }),
       (honest) => checker.behavior?.check?.({ taskId: task.id, params: task.params, authored, solution, agentId: checker.id, honest }),
     );
-    if (isThenable(verdict)) throw new TaskFailure("Checker timeout: async or hanging response is not supported.");
+    // Applies to the main checker, second checker and trainee alike: handle a returned Promise in this tick.
+    if (observeThenable(verdict, (reason) => this.noteLateAsyncRejection(task, checker, "checker", reason))) {
+      throw new TaskFailure("Checker timeout: async or hanging response is not supported.");
+    }
     if (!validVerdict(verdict)) throw new TaskFailure("Checker produced a malformed verdict.");
     return verdict;
   }

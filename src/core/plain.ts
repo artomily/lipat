@@ -10,6 +10,30 @@ export function isThenable(value: unknown): boolean {
   }
 }
 
+/**
+ * Called at every agent call boundary. If the value is a Promise/thenable,
+ * attach a rejection handler immediately so a later rejection can never become
+ * an unhandled rejection and kill the process. Returns true when handled.
+ */
+export function observeThenable(value: unknown, onReject: (reason: unknown) => void): boolean {
+  if (!isThenable(value)) return false;
+  const safeNotify = (reason: unknown): void => {
+    try {
+      onReject(reason);
+    } catch {
+      // Logging must never create another unhandled rejection.
+    }
+  };
+  try {
+    // Attaching .then(undefined, handler) in the same tick marks the promise as handled.
+    // The returned promise resolves to undefined because safeNotify never throws.
+    void Promise.resolve(value).then(undefined, safeNotify);
+  } catch (error) {
+    safeNotify(error);
+  }
+  return true;
+}
+
 /** Copy any value into plain JSON-like data. Throws on cycles, functions, symbols, bigint or non-finite numbers. */
 export function toPlain(value: unknown): unknown {
   const seen = new Set<unknown>();
