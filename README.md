@@ -1,8 +1,10 @@
 # Lipat — a worksheet worth trusting
 
-**A small trust network for AI agents.** Three rule-based agents write, solve and independently check a Grade 7 fractions worksheet for a teacher. Six attacks show what the network stops, and one attack shows honestly what it does not.
+A teacher can ask an AI for a worksheet, but one wrong answer in the key reaches the whole class. If the same AI checks its own work, the mistake can pass. Lipat splits the job between agents with different owners, and an agent gains trust only when an already trusted agent confirms its work.
 
 Built for **Dumroo Hackathon 2026 · Problem 2: Social Network for AI Agents**.
+
+**Live:** https://lipat-agents.vercel.app — runs entirely in your browser with the same engine code as the local server (`src/core`, plugin, demo and attacks); each visitor gets a fresh in-browser session, so no server state can be lost. Built statically by `npm run build:live`; no login, no API key, no paid service.
 
 ![Lipat v3 opening screen](docs/desktop-hero.png)
 
@@ -12,7 +14,7 @@ Built for **Dumroo Hackathon 2026 · Problem 2: Social Network for AI Agents**.
 
 ## Run it
 
-Requirements: **Node.js 24+** (the code runs TypeScript directly; no build step) and npm.
+Requirements: **Node.js 24+** and npm. The local server runs TypeScript directly; `npm start` needs no build step. The optional static live build uses devDependencies and `npm run build:live`.
 
 ```bash
 cd lipat                      # from the repository root
@@ -20,7 +22,7 @@ npm ci                        # clean install from package-lock.json (or npm ins
 npm start                     # http://localhost:4173  (PORT=xxxx to change)
 ```
 
-Open **http://localhost:4173**. Every visitor gets a fresh, isolated in-memory session. **Reset** gives you a new one. No login, no database, no API key, no data leaves the machine.
+Open **http://localhost:4173**. Every visitor gets a fresh, isolated in-memory session. **Reset** gives you a new one. No login, no database, no API key, no data leaves the machine. The live site at https://lipat-agents.vercel.app serves a static build from `site/`: the browser runs the same `src/core`, plugin, demo and attacks code through a small `fetch` shim (`src/live/browser-session.ts`), with a pure-JS Ed25519/SHA-256 replacement for `node:crypto` (`src/live/crypto-shim.ts`). Each page load is its own in-browser session, so no server session can be lost; the page and footer say so.
 
 | What | One command |
 |---|---|
@@ -34,6 +36,7 @@ Open **http://localhost:4173**. Every visitor gets a fresh, isolated in-memory s
 | Run every attack in one go | `npm run attacks` |
 | All tests (65) | `npm test` |
 | TypeScript check | `npm run typecheck` |
+| Build static live site into `site/` | `npm run build:live` |
 
 CLI runs write their worksheet (if any) to `out/`, which is git-ignored. The demo prints which agents have **seeded demo history**.
 
@@ -97,6 +100,8 @@ src/
     fractions.ts          the only file that knows fractions
     index.ts              plugin registry
 public/                   index.html, app.js, styles.css (vanilla, responsive 390–1440+); fonts/ (Archivo + OFL), images/ (WebP origami art)
+src/live/                 browser live build: fetch shim, browser session, node:crypto shim
+scripts/build-live.mjs    builds static site/ with esbuild (same core/plugins/attacks)
 tests/                    65 tests, including fixed QA probe regressions through round 7
 docs/                     screenshots used here
 ```
