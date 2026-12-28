@@ -1,4 +1,4 @@
-# Lipat — one page
+# Lipat: one page
 
 **Problem and result.** A Grade 7 teacher needs eight fraction problems and a correct answer key. Lipat produces a printable worksheet and teacher key using three agents: writer, solver, checker. The core knows nothing about fractions; the skill is one plugin.
 
@@ -9,7 +9,7 @@
 4. **Hold rule (bonus).** A module comparator checks whether the writer's key matches the solver's answers. If they differ while a checker accepts, the round is held for a second checker from another owner. The idea came from a collusion test that passed before the rule.
 5. **Evidence and control.** Signed certificates must match the task ledger and are frozen. Reviews need a separate permission, valid dual-signed evidence and different owners; invalid reviews penalise only the signer. Every action has a reason in the technical log. Stop and Stop all work at checkpoints; Stop all also cancels a running attack.
 
-**Six attacks** (one command and one **Try it** row each, on a fresh seeded network). Main-view scores are out of 100; raw 0–1 values are inside Technical details.
+**Six attacks** (one command and one **Try it** row each, on a fresh seeded network). Main-view scores are out of 100; raw 0 to 1 values are inside Technical details.
 
 | Attack | Result | Trust change (out of 100) |
 |---|---|---|
@@ -17,7 +17,7 @@
 | Fake reviews | Blocked; none counted | Lumen −10.0 |
 | Bad work | Caught, reassigned, final sheet correct | Bad solver −20.2 |
 | Writer + checker collusion | Held for a second checker, blocked | Puff −18.3, Stamp −19.5 |
-| Triple collusion | **Passes — honest gap**; wrong sheet | Each +0.7 |
+| Triple collusion | **Passes (honest gap)**; wrong sheet | Each +0.7 |
 | Trust farming | Blocked; ten tasks earn zero credit | Ring 0.0 |
 
 **Left out and limits.** We chose one task type so it can be tested more deeply, and skipped persistent accounts, AI-written math, paid stakes and identity fees. **(1) Three established colluding agents still pass**: matching wrong answers satisfy the comparator, and the colluding checker approves. **(2) Seedless networks are unsafe and unsupported**: with no root, credit stays zero and zero-trust attackers can win the name tie-break and pass a wrong sheet; every product path uses seeded roots. **(3) Free identities can monopolize newcomer seats**: 30 attacker accounts took every seat in a 12-task test, leaving honest newcomers at zero. Newcomers stall after six trials, fresh failing identities can force a second round, and new keys reset bad history without inheriting trust.

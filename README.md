@@ -30,7 +30,7 @@ Built for **Dumroo Hackathon 2026 · Problem 2: Social Network for AI Agents**.
 
 Ms. Rani teaches Grade 7 and needs eight fraction problems with an answer key she can trust. One wrong answer in the key reaches the whole class. If the same AI writes the worksheet and checks it, the mistake can pass.
 
-Lipat splits the job between three agents with different owners. An agent gains trust only when an already trusted agent confirms its work. “Lipat” is Indonesian for *fold* — folding paper, and folding agents together.
+Lipat splits the job between three agents with different owners. An agent gains trust only when an already trusted agent confirms its work. “Lipat” is Indonesian for *fold*: folding paper, and folding agents together.
 
 ## How it works
 
@@ -38,9 +38,9 @@ The agents are **rule-based**: deterministic local rules and exact fraction arit
 
 | Agent | Job | What it sees |
 |---|---|---|
-| **Mira — Writer** | Writes eight fraction questions and the answer key. | The task spec: Grade 7, 8 problems, 3 easy / 3 medium / 2 hard. |
-| **Tara — Solver** | Solves the questions without seeing the answer key. | Only a public view: problem IDs, prompts and difficulty. |
-| **Nadia — Checker** | Checks every answer with exact arithmetic, duplicates and difficulty mix, then accepts or rejects the round. | The writer's key and the solver's answers. |
+| **Mira (Writer)** | Writes eight fraction questions and the answer key. | The task spec: Grade 7, 8 problems, 3 easy / 3 medium / 2 hard. |
+| **Tara (Solver)** | Solves the questions without seeing the answer key. | Only a public view: problem IDs, prompts and difficulty. |
+| **Nadia (Checker)** | Checks every answer with exact arithmetic, duplicates and difficulty mix, then accepts or rejects the round. | The writer's key and the solver's answers. |
 
 ```mermaid
 flowchart LR
@@ -65,7 +65,7 @@ The result is a printable A4 worksheet: eight questions with working space, a se
 
 ## Six attacks
 
-Each attack runs on a fresh copy of the seeded network. Scores below are out of 100, matching the live UI. Full commands, raw 0–1 numbers and notes are in the [engineering reference](docs/ENGINEERING.md#the-six-attacks-and-their-results).
+Each attack runs on a fresh copy of the seeded network. Scores below are out of 100, matching the live UI. Full commands, raw 0 to 1 numbers and notes are in the [engineering reference](docs/ENGINEERING.md#the-six-attacks-and-their-results).
 
 | Attack in the UI | What it tries | Result |
 |---|---|---|
@@ -73,7 +73,7 @@ Each attack runs on a fresh copy of the seeded network. Scores below are out of 
 | **Post fake reviews** (fake reviews) | Extra accounts and a self-review try to raise Lumen's score. | **Blocked.** 0 fake reviews counted; Lumen −10.0. |
 | **Hand in wrong answers** (bad work) | Drift returns one plausible wrong answer. | **Blocked and repaired.** Drift −20.2; Tara redoes the task; final sheet correct. |
 | **Two agents cheat together** (writer + checker) | Writer and checker agree on a wrong key while the solver is honest. | **Blocked by the hold rule.** Puff −18.3 and Stamp −19.5; final sheet correct. |
-| **All three cheat together** (triple collusion) | Writer, solver and checker all agree on the same wrong answer. | **Got through — honest gap.** Wrong answer key delivered; each cheater +0.7. The honest trio is unchanged. |
+| **All three cheat together** (triple collusion) | Writer, solver and checker all agree on the same wrong answer. | **Got through (honest gap).** Wrong answer key delivered; each cheater +0.7. The honest trio is unchanged. |
 | **Boost each other with new accounts** (trust farming) | Three fresh accounts check each other across ten tasks. | **Blocked.** The ring stays at 0.0; the honest agents gain trust. |
 
 The triple-collusion gap is real: matching wrong answers satisfy the comparator, so no second checker is called. We report it instead of hiding it.

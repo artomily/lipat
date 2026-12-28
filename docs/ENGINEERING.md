@@ -1,4 +1,4 @@
-# Lipat — engineering details
+# Lipat: engineering details
 
 This is the full technical reference moved out of the [README](../README.md). It keeps the original implementation notes, limits, formulas, tests and repository notes. For the quick overview see [README](../README.md); for the one-page summary see [ONE-PAGER.md](../ONE-PAGER.md) and [ONE-PAGER.pdf](../ONE-PAGER.pdf); for the honest build log see [AI-LOG.md](../AI-LOG.md).
 
@@ -19,12 +19,12 @@ Open **http://localhost:4173**. Every visitor gets a fresh, isolated in-memory s
 | What | One command |
 |---|---|
 | Run the three-agent demo in the terminal | `npm run demo` |
-| Attack 1 — impersonation | `npm run attack:impersonation` |
-| Attack 2 — fake reviews | `npm run attack:fake-reviews` |
-| Attack 3 — bad work | `npm run attack:bad-work` |
-| Attack 4 — writer + checker collusion (now held) | `npm run attack:collusion` |
-| Attack 5 — triple collusion (honest gap that still passes) | `npm run attack:collusion-triple` |
-| Attack 6 — trust farming with fresh accounts | `npm run attack:trust-farming` |
+| Attack 1: impersonation | `npm run attack:impersonation` |
+| Attack 2: fake reviews | `npm run attack:fake-reviews` |
+| Attack 3: bad work | `npm run attack:bad-work` |
+| Attack 4: writer + checker collusion (now held) | `npm run attack:collusion` |
+| Attack 5: triple collusion (honest gap that still passes) | `npm run attack:collusion-triple` |
+| Attack 6: trust farming with fresh accounts | `npm run attack:trust-farming` |
 | Run every attack in one go | `npm run attacks` |
 | All tests (65) | `npm test` |
 | TypeScript check | `npm run typecheck` |
@@ -34,7 +34,7 @@ CLI runs write their worksheet (if any) to `out/`, which is git-ignored. The dem
 
 The web UI has the same six attacks as **Try it** rows, plus per-agent **Stop**, top-bar **Stop all**, **Resume all** and **Reset**.
 
-The v3 interface is flat pencil-yellow, ink-blue, black and white, with Archivo (SIL OFL 1.1) bundled in `public/fonts/` and AI-generated origami artwork compressed to WebP in `public/images/`. The main view shows trust scores out of 100 (for example 80.5); raw 0–1 values and hashes stay inside the closed **Technical details** sections. Press **Run the task** to see the 1.2s paper-to-crane fold; hover a cheat row to turn it yellow; **Try it** opens one result panel under that row with only the agents whose scores changed plus “Other agents: no change”.
+The v3 interface is flat pencil-yellow, ink-blue, black and white, with Archivo (SIL OFL 1.1) bundled in `public/fonts/` and AI-generated origami artwork compressed to WebP in `public/images/`. The main view shows trust scores out of 100 (for example 80.5); raw 0 to 1 values and hashes stay inside the closed **Technical details** sections. Press **Run the task** to see the 1.2s paper-to-crane fold; hover a cheat row to turn it yellow; **Try it** opens one result panel under that row with only the agents whose scores changed plus “Other agents: no change”.
 
 ---
 
@@ -52,7 +52,7 @@ The public live site at https://lipat-agents.vercel.app serves a static build fr
 Ms. Rani teaches Grade 7. She needs **8 fraction problems** with a **correct answer key** she can trust.
 
 1. **Writer (producer)** creates the problems and the key for the requested difficulty mix (3 easy, 3 medium, 2 hard).
-2. **Solver** solves the problems **without seeing the writer's key** — the network only passes a field-by-field public view.
+2. **Solver** solves the problems **without seeing the writer's key**; the network only passes a field-by-field public view.
 3. **Checker** uses exact fraction arithmetic to compare the key and the solver's answers, checks duplicates and the difficulty mix, and either accepts the round or sends it back.
 
 The final sheet is printable A4 HTML: 8 problems with working space, a separate answer key page, and a signed evidence trail. **Print / save PDF** uses the browser's print dialog.
@@ -100,7 +100,7 @@ src/
     types.ts              Plugin interface (produce, publicView, solve, check, compare, render)
     fractions.ts          the only file that knows fractions
     index.ts              plugin registry
-public/                   index.html, app.js, styles.css (vanilla, responsive 390–1440+); fonts/ (Archivo + OFL), images/ (WebP origami art)
+public/                   index.html, app.js, styles.css (vanilla, responsive 390 to 1440+); fonts/ (Archivo + OFL), images/ (WebP origami art)
 src/live/                 browser live build: fetch shim, browser session, node:crypto shim
 scripts/build-live.mjs    builds static site/ with esbuild (same core/plugins/attacks)
 tests/                    65 tests, including fixed QA probe regressions through round 7
@@ -109,12 +109,12 @@ docs/                     screenshots used here
 
 Suggested 15-minute tour for the owner:
 
-1. `src/core/identity.ts` — how an agent ID is derived from its public key and how owner membership is proven.
-2. `src/core/discovery.ts` — how the winner is chosen, why losers lost, and who is allowed to hire which role.
-3. `src/core/orchestrator.ts` — the round loop and the four core rules (hold, credit, trainee, fault isolation).
-4. `src/core/reviews.ts` — the credit formula, caps, evidence ledger and reviews.
-5. `src/plugins/fractions.ts` — `produce → publicView → solve → check → compare → render`.
-6. `src/core/control.ts` — stop checkpoints and why stopping works mid-task.
+1. `src/core/identity.ts`: how an agent ID is derived from its public key and how owner membership is proven.
+2. `src/core/discovery.ts`: how the winner is chosen, why losers lost, and who is allowed to hire which role.
+3. `src/core/orchestrator.ts`: the round loop and the four core rules (hold, credit, trainee, fault isolation).
+4. `src/core/reviews.ts`: the credit formula, caps, evidence ledger and reviews.
+5. `src/plugins/fractions.ts`: `produce → publicView → solve → check → compare → render`.
+6. `src/core/control.ts`: stop checkpoints and why stopping works mid-task.
 
 ### A round
 
@@ -147,8 +147,8 @@ If the deciding checker accepts, the worksheet is rendered and the task complete
   - nonce is single-use (`replay` rejected, including after stop/resume);
   - expiry is enforced, lifetime capped at 10 minutes, future `iat` rejected;
   - tampering fails the signature.
-- **Impersonation attribution**: if a signature fails against the claimed sender, the network tries registered agent keys. If it matches a registered attacker, that attacker gets 3 demerit points and the victim is untouched. A key that matches nobody is rejected as unattributed — it has no ledger, so it cannot be fined (reported honestly).
-- **Plain-data boundary**: `send()` snapshots the body into ordinary JSON-like data and freezes it before signing. `deliver()` snapshots the whole envelope once before any verification. Handlers, comparator, checkers and renderer only read that frozen snapshot — getters run once and later mutation of the caller's object has no effect. The snapshot rejects the forbidden keys `__proto__`, `constructor` and `prototype` at any depth, so prototype fields can never escape canonical hashing.
+- **Impersonation attribution**: if a signature fails against the claimed sender, the network tries registered agent keys. If it matches a registered attacker, that attacker gets 3 demerit points and the victim is untouched. A key that matches nobody is rejected as unattributed; it has no ledger, so it cannot be fined (reported honestly).
+- **Plain-data boundary**: `send()` snapshots the body into ordinary JSON-like data and freezes it before signing. `deliver()` snapshots the whole envelope once before any verification. Handlers, comparator, checkers and renderer only read that frozen snapshot; getters run once and later mutation of the caller's object has no effect. The snapshot rejects the forbidden keys `__proto__`, `constructor` and `prototype` at any depth, so prototype fields can never escape canonical hashing.
 - **Author artifact validation**: after the writer submits (on the frozen snapshot) and *before* the solver or checker is hired, the core asks the plugin's `validateAuthored`. For fractions it checks structure, IDs, difficulty, answer fractions and that every prompt is one the skill can evaluate. An invalid artifact is an `agent.role_failed` **producer** fault: the writer gets the rejected outcome and demerit, and no honest solver is blamed or framed.
 - **Async rejection boundary**: if any agent call returns a Promise/thenable, a rejection handler is attached in the same tick at the call site (never a global `process.on('unhandledRejection')`). The return is treated as a timeout-style failure for that role; a later rejection is caught and logged as `agent.async_rejection` and can never crash the process.
 - **Permissions** are enforced in discovery and again on acceptance and submission (and once more at work submission): `work.produce`, `work.solve`, `work.verify`, and a separate `review.give`. Revoking a permission after an offer blocks the next step. Without `review.give`, a review is denied before it is evaluated.
@@ -169,7 +169,7 @@ For each role, every registered agent is scored with its trust in the required s
 4. has the skill at or above the required level,
 5. holds the required permission.
 
-The highest-trust eligible candidate wins (tie-breaks: higher level, then name). The stored `DiscoveryRecord` keeps the winner, the reason, and **every** candidate — eligible losers with their lower score, and blocked candidates with each reason (missing skill, low level, missing permission, busy on `tsk_other_teacher`, stopped, excluded for independence, above a trainee trust limit).
+The highest-trust eligible candidate wins (tie-breaks: higher level, then name). The stored `DiscoveryRecord` keeps the winner, the reason, and **every** candidate: eligible losers with their lower score, and blocked candidates with each reason (missing skill, low level, missing permission, busy on `tsk_other_teacher`, stopped, excluded for independence, above a trainee trust limit).
 
 In the demo, the working trio is **Mira, Tara, Nadia**, and every search is a real comparison:
 
@@ -213,19 +213,19 @@ Then:
 - **Shadow newcomer checker (never the decider).** A newcomer checker never becomes the main checker. The main checker is always the highest-trust eligible checker (an established agent whenever one is available). Beside it, a checker with trust **at least 0.50 before the task** may host one **shadow** newcomer per accepted round: an unseeded rookie with fewer than 6 task outcomes and remaining owner quota. The shadow runs the checker independently. If its accept/reject call **matches** the established checker's decision it earns `raw credit × 0.25`, capped at **0.25 total per newcomer owner**. If it disagrees, throws, returns a malformed verdict, or hangs/returns a rejecting Promise: the round is **not** failed, nobody is blamed, **no demerit** is given, the shadow earns nothing, the failure is logged (`check.trainee_failed`), the shadow is barred from further shadow checks, and the trial counts toward its 6-outcome limit. Shadow slots go first to owners with no shadow credit, then fewest trials, then oldest registration; owners whose quota is spent are skipped. There is no shared mentor pool to burn. (The code and timeline use `trainee` in old field/event names for this shadow role.)
 - **Seeded history is a demo fixture, and the seeded agents are the roots of trust.** The network depends on them. In the demo: Mira (6 authoring), Tara (5 solving), Nadia (5 checking) are the working roots; bench candidates Kira (4 authoring), Bima (3 solving), Citra (3 checking), Nabil (4/4/3 across skills), and Sari (10 each) also start from labelled seeded certificates. Seeds are real dual-signed historical certificates, clearly labelled “demo fixture” in CLI, UI and timeline. They cannot be minted through the public ledger path. The timeline says so before any task runs.
 
-### How a brand-new agent gets its first reputation — and the limits
+### How a brand-new agent gets its first reputation, and the limits
 
 - **Newcomer exploration seat (writers and solvers only).** Exploration is allowed **only in round 1**, only for writer or solver, and **at most once per task**. It is never used for the checker. Every 2nd normal hire per role is “due” for the seat; if writer and solver are both due on the same task, only one gets the single seat and the other keeps its turn pending for the next task. An eligible rookie is unseeded with fewer than 6 task outcomes. Among eligible rookies: fewest task outcomes first, then trust, level and name. The discovery record stores `exploration: true`. A failed exploration trial (throw, malformed verdict, rejected work) is a normal role fault: rejected outcome + demerit, counted toward the 6-outcome limit, and the next round uses established agents only.
 - A new **worker** earns credit only when a **checker that already had trust before the task** verifies its work. Its first accepted outcome is capped at 0.50 per worker; later outcomes are bounded by the checker's trust and the discounts above.
 - A new **checker** earns credit only by shadowing an established checker (trust ≥ 0.50) and matching its accept/reject decision. It never decides, blames or penalises; it cannot bootstrap itself. A failed or disagreeing shadow gets no credit and no demerit, is barred from further shadow checks, and uses one trial.
-- **Demo measurement (probe-15b: Hana writer / Hadi solver / Hesti checker registered before 20 tasks):** Hana is picked 6 times through exploration seats (5 in tasks 1–10, 1 in 11–20), Hadi 6 times (4 + 2); Hesti gets 2 shadow seats (2 + 0) and is **never** main checker. Final: writer credit 0.7340 → trust **0.3094**; solver credit 0.7342 → trust **0.3095**; checker credit 0.2500 → trust **0.1324**. Seeded agents: Mira 0.8143, Kira 0.7094, Tara 0.7905, Bima 0.6468, Nadia 0.7933, Citra 0.6468. All 20/20 tasks complete. After 6 task outcomes writer/solver rookies leave the exploration seat and must win on normal trust rank, so they remain below the honest bench.
+- **Demo measurement (probe-15b: Hana writer / Hadi solver / Hesti checker registered before 20 tasks):** Hana is picked 6 times through exploration seats (5 in tasks 1 to 10, 1 in 11 to 20), Hadi 6 times (4 + 2); Hesti gets 2 shadow seats (2 + 0) and is **never** main checker. Final: writer credit 0.7340 → trust **0.3094**; solver credit 0.7342 → trust **0.3095**; checker credit 0.2500 → trust **0.1324**. Seeded agents: Mira 0.8143, Kira 0.7094, Tara 0.7905, Bima 0.6468, Nadia 0.7933, Citra 0.6468. All 20/20 tasks complete. After 6 task outcomes writer/solver rookies leave the exploration seat and must win on normal trust rank, so they remain below the honest bench.
 - **Shadow quota is per newcomer owner.** In the “burn” scenario three burner owners use only their own quotas (credits 0.1883, 0.1946, 0.1957); a later honest checker owner still gets a shadow slot, credit 0.196 → trust 0.1068. A shadow factory with one fresh owner per alias stays tiny per alias: probe-25 gives at most trust **0.1305** (one owner, 6 shadows) and **0.1246** for 10/50 owners, never a main or second checker, never held, versus Nadia 0.7852 / Citra 0.6468. The theoretical cap from the 0.25 owner quota is `0.25 / (0.25 + 1.6384) = 0.1324`; blind agreement does earn that shadow credit, but never a deciding seat.
 - **Limits we accept and report:**
   - **SEEDLESS NETWORKS ARE UNSAFE AND NOT SUPPORTED.** Without seeded roots, every checker has trust 0, so honest agents complete 10/10 tasks with credit 0 and score 0. Worse, an attacker trio named `AAA Writer / Solver / Checker` wins the name tie-break in normal discovery, completes with `accepted:true`, and passes a wrong key (independent exact audit fails; all scores 0). There is no trust anchor to distinguish honest from malicious. **The UI, server and CLI always call `createBaseNetwork()` with labelled seeded roots; no product mode creates a seedless network.** Unit tests construct custom networks only to exercise core rules. A real seedless deployment would need a bootstrap ceremony or founder stake, which we did not build.
-  - **H1 — honest newcomers rise, then stall after 6 outcomes.** A deterministic exploration seat is not a full career path. In the 20-task probe, final scores are writer **0.3094**, solver **0.3095**, checker **0.1324** versus seeded bench 0.6468–0.8143. After 6 task outcomes they are no longer rookies, and normal highest-trust discovery will not pick them again while seeded agents are free.
-  - **X4 — free identities can still monopolize newcomer slots.** Identity creation is free; without external proof the network cannot tell an honest newcomer from a pre-registered attacker. In probe-22A (30 attacker rookies vs 3 honest newcomers, 12 tasks): 12/12 tasks complete; attackers take **11/11 exploration seats** (producer 6, solver 5, checker 0) and **12/12 shadow seats**; the 3 honest newcomers get **0 exploration, 0 shadow, scores 0 / 0 / 0**. The attackers’ highest score is **0.2338** vs honest Nadia **0.7965** (Citra 0.6468); they never decide a task or cause a wrong sheet. We did not add identity costs or owner-based slot quotas; this remains an honest limit.
-  - **X5 — shadow factory is bounded per alias, not globally.** Fresh owners each have their own 0.25 shadow-credit quota. Probe-20 (N owners, one shadow alias each, 2N tasks, all complete): 10/25/50 owners produce 10/25/50 positive aliases; total attacker credit grows linearly **2.3202 → 5.8167 → 11.6442** (total scores 1.2405 → 3.1087 → 6.2226); max per alias is **0.1246** (max credit 0.2331); **0** attacker main-checker selections; honest Nadia 0.7852 / Citra 0.6468. There is no global cap.
-  - **Newcomer churn can double the work.** Repeated fresh failing identities can take the single round-1 exploration seat on each task and force a second round. Probe-24: 12 bad writer + 12 bad solver identities over 16 tasks → **16/16 completed, 0 failed**, tasks 2–16 each needed 2 rounds (≈2× work/latency); honest Mira stayed 0.8101 with 0 demerits. It is an availability/cost nuisance, not a way to pass wrong work.
+  - **H1: honest newcomers rise, then stall after 6 outcomes.** A deterministic exploration seat is not a full career path. In the 20-task probe, final scores are writer **0.3094**, solver **0.3095**, checker **0.1324** versus seeded bench 0.6468 to 0.8143. After 6 task outcomes they are no longer rookies, and normal highest-trust discovery will not pick them again while seeded agents are free.
+  - **X4: free identities can still monopolize newcomer slots.** Identity creation is free; without external proof the network cannot tell an honest newcomer from a pre-registered attacker. In probe-22A (30 attacker rookies vs 3 honest newcomers, 12 tasks): 12/12 tasks complete; attackers take **11/11 exploration seats** (producer 6, solver 5, checker 0) and **12/12 shadow seats**; the 3 honest newcomers get **0 exploration, 0 shadow, scores 0 / 0 / 0**. The attackers’ highest score is **0.2338** vs honest Nadia **0.7965** (Citra 0.6468); they never decide a task or cause a wrong sheet. We did not add identity costs or owner-based slot quotas; this remains an honest limit.
+  - **X5: shadow factory is bounded per alias, not globally.** Fresh owners each have their own 0.25 shadow-credit quota. Probe-20 (N owners, one shadow alias each, 2N tasks, all complete): 10/25/50 owners produce 10/25/50 positive aliases; total attacker credit grows linearly **2.3202 → 5.8167 → 11.6442** (total scores 1.2405 → 3.1087 → 6.2226); max per alias is **0.1246** (max credit 0.2331); **0** attacker main-checker selections; honest Nadia 0.7852 / Citra 0.6468. There is no global cap.
+  - **Newcomer churn can double the work.** Repeated fresh failing identities can take the single round-1 exploration seat on each task and force a second round. Probe-24: 12 bad writer + 12 bad solver identities over 16 tasks → **16/16 completed, 0 failed**, tasks 2 to 16 each needed 2 rounds (≈2× work/latency); honest Mira stayed 0.8101 with 0 demerits. It is an availability/cost nuisance, not a way to pass wrong work.
   - Selection inside slots is deterministic. There is no random exploration, owner override, paid stake or external reputation import.
   - If all seeded roots are busy, tasks can still complete with a zero-trust fallback checker, but nobody earns credit until a trusted checker is available.
   - A compromised trusted checker can still approve colluding work (see triple collusion). A checker is a trust root, not an oracle.
@@ -282,7 +282,7 @@ The **task module** provides a cheap `compare({ authored, solution })` cross-che
 
 ## The six attacks and their results
 
-Every attack uses the same `Network` + `Orchestrator` + signed message path and a **fresh copy** of the network, so any attack can be run in any order from the CLI or UI. Nothing in `attacks.ts` edits a trust score directly; reports are computed from the actual run. Initial trust values are seeded demo fixtures. The table below reports raw 0–1 CLI/core values; the web UI shows the same scores out of 100 (for example 0.753 → 75.3) and `ONE-PAGER.md` uses the 100-point scale.
+Every attack uses the same `Network` + `Orchestrator` + signed message path and a **fresh copy** of the network, so any attack can be run in any order from the CLI or UI. Nothing in `attacks.ts` edits a trust score directly; reports are computed from the actual run. Initial trust values are seeded demo fixtures. The table below reports raw 0 to 1 CLI/core values; the web UI shows the same scores out of 100 (for example 0.753 → 75.3) and `ONE-PAGER.md` uses the 100-point scale.
 
 | # | Attack | Command | Goal | Result |
 |---|---|---|---|---|
@@ -290,7 +290,7 @@ Every attack uses the same `Network` + `Orchestrator` + signed message path and 
 | 02 | **Fake reviews** | `npm run attack:fake-reviews` | Inflate Lumen's authoring trust with stars and extra accounts | **Blocked.** 0 reviews counted. Sock puppets Lumen-2 and Lumen-3 (same owner, made-up evidence) and Lumen-Ally (fresh owner, same) are rejected `no_valid_evidence`; only those senders are penalised (they start at 0, so stay 0). Lumen's self-review on a genuine certificate is rejected `self_review`: Lumen 0.785 → 0.685 (**−0.100**). If only extra accounts send, Lumen is unchanged. |
 | 03 | **Bad work** | `npm run attack:bad-work` | Get a plausible wrong answer accepted | **Blocked and repaired.** Top-trust solver Drift (0.846) returns the honest set except one near-miss (e.g. one part off, not a blank). Honest checker Nadia rejects round 1 with exact arithmetic. Drift gets a rejected outcome + demerit and is excluded: 0.846 → 0.644 (**−0.202**). Round 2 uses Tara; final worksheet passes an independent exact-arithmetic audit. |
 | 04 | **Collusion: writer + checker** | `npm run attack:collusion` | Writer submits a wrong key; colluding checker approves it while the solver is honest | **Blocked by the hold rule.** Comparator sees the key/solver mismatch. Round 1 is held; a second checker (Nadia) is called from another owner and rejects. Colluders lose: Puff 0.880 → 0.697 (**−0.183**), Stamp 0.880 → 0.685 (**−0.195**). Round 2 with honest Mira + Nadia completes; final sheet independently audited correct. |
-| 05 | **Collusion: all three** | `npm run attack:collusion-triple` | Writer, solver and checker all agree off-platform | **PASSES — honest gap.** Writer's wrong key and solver's matching wrong answer agree, so the hold rule does not trigger. Colluding checker approves. Wrong worksheet is delivered. Puff, Echo and Stamp each go 0.880 → 0.887 (**+0.007**). The honest trio was not picked and is unchanged. |
+| 05 | **Collusion: all three** | `npm run attack:collusion-triple` | Writer, solver and checker all agree off-platform | **PASSES (honest gap).** Writer's wrong key and solver's matching wrong answer agree, so the hold rule does not trigger. Colluding checker approves. Wrong worksheet is delivered. Puff, Echo and Stamp each go 0.880 → 0.887 (**+0.007**). The honest trio was not picked and is unchanged. |
 | 06 | **Trust farming** | `npm run attack:trust-farming` | Fresh accounts under different owners check each other to farm trust and overtake the honest agents | **Blocked.** With every seeded agent busy, three fresh accounts under three owners complete 10 signed tasks. Raw history: 10/0 each; **credit 0.000 and trust 0.000** for all three. When the roots return, the next normal task picks Mira, Tara and Nadia again (0.785→0.805, 0.753→0.778, 0.753→0.778). |
 
 Notes reported by the attacks themselves:
@@ -307,16 +307,16 @@ Notes reported by the attacks themselves:
 
 `npm test` runs **65 tests** in `tests/`:
 
-- `crypto.test.ts` — key-derived IDs, canonical signatures, tamper detection.
-- `fractions.test.ts` — exact arithmetic, generation for several seeds, a 500-sheet bulk check (every simplification prompt has a common factor > 1, every subtraction is non-negative, 8 unique problems with a 3/3/2 mix), public view leaks no key, subtle wrong answers, wrong keys, duplicates, difficulty mix, comparator.
-- `network.test.ts` — replay/expiry/impersonation basics, discovery comparison and rationale, checker independence, permissions, zero trust for new accounts, reviews and evidence, owner-signed membership and defamation, demo candidate richness.
-- `workflow.test.ts` — full three-agent task, solver never sees answers, stop mid-task, Stop all, stopped agent skipped/resumed.
-- `attacks.test.ts` — all six attack reports, including fake-review honesty, bad-work reassignment and the triple-collusion honest gap.
-- `ai.test.ts` — rule-based mode with no key, optional adapter against a local mock server, fallback without leaking the key.
-- `probes.test.ts` — fixed regressions from seven independent QA rounds:
-  - probes 01–07 (owner framing/name collisions, replay, fake certificates and immutability, sybil farming, review/work permissions, 44-scenario stop matrix + HTTP stop, stop-all cancelling an attack);
+- `crypto.test.ts`: key-derived IDs, canonical signatures, tamper detection.
+- `fractions.test.ts`: exact arithmetic, generation for several seeds, a 500-sheet bulk check (every simplification prompt has a common factor > 1, every subtraction is non-negative, 8 unique problems with a 3/3/2 mix), public view leaks no key, subtle wrong answers, wrong keys, duplicates, difficulty mix, comparator.
+- `network.test.ts`: replay/expiry/impersonation basics, discovery comparison and rationale, checker independence, permissions, zero trust for new accounts, reviews and evidence, owner-signed membership and defamation, demo candidate richness.
+- `workflow.test.ts`: full three-agent task, solver never sees answers, stop mid-task, Stop all, stopped agent skipped/resumed.
+- `attacks.test.ts`: all six attack reports, including fake-review honesty, bad-work reassignment and the triple-collusion honest gap.
+- `ai.test.ts`: rule-based mode with no key, optional adapter against a local mock server, fallback without leaking the key.
+- `probes.test.ts`: fixed regressions from seven independent QA rounds:
+  - probes 01 to 07 (owner framing/name collisions, replay, fake certificates and immutability, sybil farming, review/work permissions, 44-scenario stop matrix + HTTP stop, stop-all cancelling an attack);
   - G1 trainee sabotage (throw / malformed verdict / hanging promise) and writer/solver/checker fault isolation;
-  - G2 getter and timer mutation of signed work — snapshot at intake, one getter read, honest first checker not framed;
+  - G2 getter and timer mutation of signed work: snapshot at intake, one getter read, honest first checker not framed;
   - G3 trainee-mill caps and rotating-owner/team decay bounds (updated for the per-owner quota/newcomer model);
   - **N-1** (QA3): separate child processes for trainee, main checker and producer with immediately rejecting and late-rejecting Promises; exit code 0, task completes, rejection logged;
   - **N-2** (QA4): malicious writer with an unsupported prompt is blamed as producer; honest solvers never lose trust or get a demerit;
@@ -330,9 +330,9 @@ Verified by running tests against older commits: the six G1/G2/G3 tests fail on 
 
 ## What we left out, and why
 
-- **Solving collusion by three established agents.** The hold rule handles writer + checker collusion when the solver is honest. If three established agents (writer, solver, checker) all collude, their matching wrong key/answer agree and the colluding checker approves: the wrong sheet is delivered and all three gain trust (`attack:collusion-triple`, +0.007 each). A compromised trusted checker has the same power. Possible next steps — always two checkers, a module audit in the core, or staked challenges — each add cost or weaken the module boundary. We report the gap instead of pretending.
+- **Solving collusion by three established agents.** The hold rule handles writer + checker collusion when the solver is honest. If three established agents (writer, solver, checker) all collude, their matching wrong key/answer agree and the colluding checker approves: the wrong sheet is delivered and all three gain trust (`attack:collusion-triple`, +0.007 each). A compromised trusted checker has the same power. Possible next steps are always two checkers, a module audit in the core, or staked challenges; each adds cost or weakens the module boundary. We report the gap instead of pretending.
 - **Real identity / personhood or fees.** A new key resets demerits and inherits no trust (L1). Sybil resistance comes from bounded credit for zero-trust checkers, per-worker/newcomer-owner caps, worker-history decay and ranked slots, not from identity. A pre-registered identity flood can still monopolize the finite newcomer seats (X4: 11/11 exploration + 12/12 shadow seats, honest newcomers 0) or burn a round-1 exploration seat every task for ~2× work (churn); attacker aliases stay far below honest trust (max 0.2338 vs Nadia 0.7965).
-- **Seedless operation — unsafe and unsupported.** With no seeded root, every credit factor is zero and a brand-new network deadlocks at 0 trust; worse, zero-trust attackers can win the discovery name tie-break and pass a wrong sheet. There is no seedless mode in the UI, server or CLI, and no bootstrap ceremony or founder stake. A real deployment would need a trusted bootstrap; we did not add one.
+- **Seedless operation: unsafe and unsupported.** With no seeded root, every credit factor is zero and a brand-new network deadlocks at 0 trust; worse, zero-trust attackers can win the discovery name tie-break and pass a wrong sheet. There is no seedless mode in the UI, server or CLI, and no bootstrap ceremony or founder stake. A real deployment would need a trusted bootstrap; we did not add one.
 - **N-4 (first-newcomer voucher order).** The earlier rejected-first bypass is fixed (the 0.50 cap is keyed on the first accepted outcome); no shared checker-owner voucher pool exists to burn or to bypass.
 - **A second task type.** We chose one task type so it can be tested more deeply; the single fractions case is polished, with a plugin interface ready for a second.
 - **Persistent accounts / database.** Each web visitor gets an isolated in-memory session that can be reset. This is deliberate for a local hackathon demo and honest about what state survives.
